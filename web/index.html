@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carcassonne · Narrator desk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="no-state layout-stage">
+<div class="app">
+  <header class="topbar" id="topbar">
+    <div class="turnline" aria-live="polite">
+      <div class="turnno"><span class="k">Turn</span><span class="v" id="turn-no">–</span></div>
+      <div class="whose" id="whose">
+        <span class="swatch" id="whose-swatch" hidden></span>
+        <span class="whose-name" id="whose-name">Waiting for the table</span>
+        <span class="phase" id="phase">no game state yet</span>
+      </div>
+    </div>
+    <div class="topright">
+      <div class="controls" id="controls" hidden>
+        <button type="button" data-action="start" title="Start / resume">▶ Play</button>
+        <button type="button" data-action="pause" title="Pause">❚❚ Pause</button>
+        <button type="button" data-action="step" title="Advance">Step ›</button>
+        <button type="button" data-action="reset" title="Restart">↺ Reset</button>
+        <label>Speed
+          <select id="speed">
+            <option value="0.25">0.25 s</option>
+            <option value="0.5">0.5 s</option>
+            <option value="1">1 s</option>
+            <option value="1.5" selected>1.5 s</option>
+            <option value="3">3 s</option>
+          </select>
+        </label>
+      </div>
+      <div class="vision" id="vision" hidden></div>
+      <div class="toggles">
+        <button type="button" id="btn-layout" class="tog" title="Switch layout (D)">Desk view <kbd>D</kbd></button>
+        <button type="button" id="btn-scores" class="tog" title="Show or hide scores (S)" aria-pressed="true">Scores <kbd>S</kbd></button>
+        <button type="button" id="btn-grid" class="tog cam-only" title="Cell grid over the camera (G)" aria-pressed="false">Grid <kbd>G</kbd></button>
+      </div>
+      <div class="conn" id="conn" data-state="connecting"><span class="dot"></span><span id="conn-text">Connecting</span></div>
+    </div>
+  </header>
+
+  <aside class="left">
+    <section class="scores" id="scores" aria-label="Scoreboard"></section>
+    <section class="drawn panel" aria-label="Drawn tile">
+      <h2>Drawn tile</h2>
+      <div id="drawn" class="drawn-body"><p class="empty">No tile in hand</p></div>
+      <div class="bagcount"><span class="v" id="bag-left">–</span><span class="k">tiles left<br>in the bag</span></div>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="stage-notice" id="stage-notice" role="status" hidden><span class="sn-icon" aria-hidden="true">✓</span><span id="stage-notice-text"></span></div>
+    <div class="stage-banner" id="stage-banner" role="status" hidden><span class="sb-dot"></span><span id="stage-banner-text">Board not visible</span></div>
+    <figure class="pane cam-pane" id="cam-pane">
+      <canvas id="cam-canvas" aria-label="Camera view of the board, straightened"></canvas>
+      <figcaption class="pane-label">Camera</figcaption>
+    </figure>
+    <figure class="pane recon-pane" id="recon-pane">
+      <canvas id="recon-canvas" aria-label="Board as read by the system"></canvas>
+      <figcaption class="pane-label">Read by the system</figcaption>
+    </figure>
+  </main>
+
+  <aside class="sidepanel" id="sidepanel" aria-label="Tiles left and scores">
+    <div class="tilegrid" id="tilegrid"></div>
+    <div class="side-scores" id="side-scores"></div>
+  </aside>
+
+  <aside class="right">
+    <section class="now" aria-live="polite">
+      <h2>Now</h2>
+      <p id="now-text" class="now-text">—</p>
+    </section>
+    <section class="moves panel" aria-label="Moves">
+      <h2>Moves <span class="mv-count" id="mv-count"></span></h2>
+      <ol id="moves" class="moves-list"></ol>
+      <p class="moves-empty">No moves recorded yet — the move list comes from the camera tracker.</p>
+      <button type="button" class="mv-jump" id="mv-jump" hidden>↓ Latest move</button>
+    </section>
+    <section class="insights panel">
+      <h2>Talking points</h2>
+      <ul id="insights" class="insight-list"></ul>
+    </section>
+    <section class="log panel">
+      <h2>Game log</h2>
+      <ol id="log" class="log-list"></ol>
+    </section>
+  </aside>
+
+  <footer class="bag" aria-label="Tiles left in the bag">
+    <div class="bag-total"><span class="v" id="bag-total">–</span><span class="k">in bag</span></div>
+    <div class="bag-groups" id="bag-groups"></div>
+  </footer>
+</div>
+
+<div class="final" id="final" hidden>
+  <div class="final-card">
+    <p class="final-k">Final result</p>
+    <h1 id="final-winner">—</h1>
+    <ol id="final-scores" class="final-scores"></ol>
+    <p class="final-hint">Click anywhere to see the final board</p>
+  </div>
+</div>
+
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

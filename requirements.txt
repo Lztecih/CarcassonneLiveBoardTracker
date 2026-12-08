@@ -1,0 +1,13 @@
+# Python 3.12. Versions are the ones the reported results were made with.
+numpy>=2.5
+opencv-python-headless>=5.1
+fastapi>=0.165
+uvicorn>=0.55
+websockets>=17.4          # WebSocket support for uvicorn
+
+# optional: the trained tile classifier and tile detector (everything runs without them)
+torch>=2.15
+
+# tools: figures and tests
+matplotlib>=3.11
+pytest>=9.2

@@ -1,0 +1,149 @@
+{
+  "_doc": [
+    "Carcassonne base game: 24 tile types (A-X), 72 tiles. One of the four D tiles is the start tile.",
+    "Each definition is given at rot=0. rot = number of 90-degree CLOCKWISE turns applied when the tile is placed.",
+    "edges: 4 chars in order N,E,S,W. C=city, R=road, F=field.",
+    "After rot r, the edge shown at side i (0=N,1=E,2=S,3=W) is edges[(i - r) mod 4].",
+    "Half-edges (for fields) are numbered clockwise starting at the top-left: 0=N-west half, 1=N-east half, 2=E-north half, 3=E-south half, 4=S-east half, 5=S-west half, 6=W-south half, 7=W-north half. After rot r, half h moves to (h + 2r) mod 8.",
+    "Across a shared edge the halves pair up as 0<->5 and 1<->4 (this tile's N edge against the S edge of the tile above) and 2<->7 and 3<->6 (this tile's E edge against the W edge of the tile to its right).",
+    "features: city/road list the edges they touch; a road or city is complete when every touched edge is joined to a neighbour (open edge count is 0).",
+    "A road feature touching exactly one edge ends on this tile (junction, monastery or city gate).",
+    "field.cities lists the city features ON THE SAME TILE that the field borders (needed for farmer scoring).",
+    "shield=true gives the city +2 when completed (+1 at game end if incomplete)."
+  ],
+  "start": "D",
+  "meeples_per_player": 7,
+  "tiles": {
+    "A": {"count": 2, "edges": "FFRF", "name": "monastery with road", "features": [
+      {"id": "m1", "type": "monastery"},
+      {"id": "r1", "type": "road", "edges": ["S"]},
+      {"id": "f1", "type": "field", "halves": [0, 1, 2, 3, 4, 5, 6, 7], "cities": []}
+    ]},
+    "B": {"count": 4, "edges": "FFFF", "name": "monastery", "features": [
+      {"id": "m1", "type": "monastery"},
+      {"id": "f1", "type": "field", "halves": [0, 1, 2, 3, 4, 5, 6, 7], "cities": []}
+    ]},
+    "C": {"count": 1, "edges": "CCCC", "name": "full city with shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "E", "S", "W"], "shield": true}
+    ]},
+    "D": {"count": 4, "edges": "CRFR", "name": "city edge with straight road (start tile)", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "r1", "type": "road", "edges": ["E", "W"]},
+      {"id": "f1", "type": "field", "halves": [2, 7], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [3, 4, 5, 6], "cities": []}
+    ]},
+    "E": {"count": 5, "edges": "CFFF", "name": "city edge", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "f1", "type": "field", "halves": [2, 3, 4, 5, 6, 7], "cities": ["c1"]}
+    ]},
+    "F": {"count": 2, "edges": "FCFC", "name": "city band with shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["E", "W"], "shield": true},
+      {"id": "f1", "type": "field", "halves": [0, 1], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [4, 5], "cities": ["c1"]}
+    ]},
+    "G": {"count": 1, "edges": "CFCF", "name": "city band", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "S"]},
+      {"id": "f1", "type": "field", "halves": [2, 3], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [6, 7], "cities": ["c1"]}
+    ]},
+    "H": {"count": 3, "edges": "FCFC", "name": "two opposite city edges (separate)", "features": [
+      {"id": "c1", "type": "city", "edges": ["E"]},
+      {"id": "c2", "type": "city", "edges": ["W"]},
+      {"id": "f1", "type": "field", "halves": [0, 1, 4, 5], "cities": ["c1", "c2"]}
+    ]},
+    "I": {"count": 2, "edges": "CFFC", "name": "two adjacent city edges (separate)", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "c2", "type": "city", "edges": ["W"]},
+      {"id": "f1", "type": "field", "halves": [2, 3, 4, 5], "cities": ["c1", "c2"]}
+    ]},
+    "J": {"count": 3, "edges": "CRRF", "name": "city edge with road curve (east-south)", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "r1", "type": "road", "edges": ["E", "S"]},
+      {"id": "f1", "type": "field", "halves": [2, 5, 6, 7], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []}
+    ]},
+    "K": {"count": 3, "edges": "CFRR", "name": "city edge with road curve (south-west)", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "r1", "type": "road", "edges": ["S", "W"]},
+      {"id": "f1", "type": "field", "halves": [2, 3, 4, 7], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [5, 6], "cities": []}
+    ]},
+    "L": {"count": 3, "edges": "CRRR", "name": "city edge with three-way junction", "features": [
+      {"id": "c1", "type": "city", "edges": ["N"]},
+      {"id": "r1", "type": "road", "edges": ["E"]},
+      {"id": "r2", "type": "road", "edges": ["S"]},
+      {"id": "r3", "type": "road", "edges": ["W"]},
+      {"id": "f1", "type": "field", "halves": [2, 7], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []},
+      {"id": "f3", "type": "field", "halves": [5, 6], "cities": []}
+    ]},
+    "M": {"count": 2, "edges": "CFFC", "name": "city corner with shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "W"], "shield": true},
+      {"id": "f1", "type": "field", "halves": [2, 3, 4, 5], "cities": ["c1"]}
+    ]},
+    "N": {"count": 3, "edges": "CFFC", "name": "city corner", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "W"]},
+      {"id": "f1", "type": "field", "halves": [2, 3, 4, 5], "cities": ["c1"]}
+    ]},
+    "O": {"count": 2, "edges": "CRRC", "name": "city corner with road curve and shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "W"], "shield": true},
+      {"id": "r1", "type": "road", "edges": ["E", "S"]},
+      {"id": "f1", "type": "field", "halves": [2, 5], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []}
+    ]},
+    "P": {"count": 3, "edges": "CRRC", "name": "city corner with road curve", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "W"]},
+      {"id": "r1", "type": "road", "edges": ["E", "S"]},
+      {"id": "f1", "type": "field", "halves": [2, 5], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []}
+    ]},
+    "Q": {"count": 1, "edges": "CCFC", "name": "three-sided city with shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "E", "W"], "shield": true},
+      {"id": "f1", "type": "field", "halves": [4, 5], "cities": ["c1"]}
+    ]},
+    "R": {"count": 3, "edges": "CCFC", "name": "three-sided city", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "E", "W"]},
+      {"id": "f1", "type": "field", "halves": [4, 5], "cities": ["c1"]}
+    ]},
+    "S": {"count": 2, "edges": "CCRC", "name": "three-sided city with road and shield", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "E", "W"], "shield": true},
+      {"id": "r1", "type": "road", "edges": ["S"]},
+      {"id": "f1", "type": "field", "halves": [4], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [5], "cities": ["c1"]}
+    ]},
+    "T": {"count": 1, "edges": "CCRC", "name": "three-sided city with road", "features": [
+      {"id": "c1", "type": "city", "edges": ["N", "E", "W"]},
+      {"id": "r1", "type": "road", "edges": ["S"]},
+      {"id": "f1", "type": "field", "halves": [4], "cities": ["c1"]},
+      {"id": "f2", "type": "field", "halves": [5], "cities": ["c1"]}
+    ]},
+    "U": {"count": 8, "edges": "RFRF", "name": "straight road", "features": [
+      {"id": "r1", "type": "road", "edges": ["N", "S"]},
+      {"id": "f1", "type": "field", "halves": [0, 5, 6, 7], "cities": []},
+      {"id": "f2", "type": "field", "halves": [1, 2, 3, 4], "cities": []}
+    ]},
+    "V": {"count": 9, "edges": "FFRR", "name": "road curve", "features": [
+      {"id": "r1", "type": "road", "edges": ["S", "W"]},
+      {"id": "f1", "type": "field", "halves": [0, 1, 2, 3, 4, 7], "cities": []},
+      {"id": "f2", "type": "field", "halves": [5, 6], "cities": []}
+    ]},
+    "W": {"count": 4, "edges": "FRRR", "name": "three-way junction", "features": [
+      {"id": "r1", "type": "road", "edges": ["E"]},
+      {"id": "r2", "type": "road", "edges": ["S"]},
+      {"id": "r3", "type": "road", "edges": ["W"]},
+      {"id": "f1", "type": "field", "halves": [0, 1, 2, 7], "cities": []},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []},
+      {"id": "f3", "type": "field", "halves": [5, 6], "cities": []}
+    ]},
+    "X": {"count": 1, "edges": "RRRR", "name": "crossroads", "features": [
+      {"id": "r1", "type": "road", "edges": ["N"]},
+      {"id": "r2", "type": "road", "edges": ["E"]},
+      {"id": "r3", "type": "road", "edges": ["S"]},
+      {"id": "r4", "type": "road", "edges": ["W"]},
+      {"id": "f1", "type": "field", "halves": [1, 2], "cities": []},
+      {"id": "f2", "type": "field", "halves": [3, 4], "cities": []},
+      {"id": "f3", "type": "field", "halves": [5, 6], "cities": []},
+      {"id": "f4", "type": "field", "halves": [7, 0], "cities": []}
+    ]}
+  }
+}

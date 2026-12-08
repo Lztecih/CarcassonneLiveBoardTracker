@@ -1,0 +1,21 @@
+# Only code, tests and the README are published.
+
+# local data: broadcast footage, publisher tile art, answer keys, runs (copyrighted or large)
+data/
+# trained weights
+models/
+# slides, figures, demo clips
+docs/
+# code kept from earlier versions (see archive/README.md locally)
+archive/
+
+# environments and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# editor / agent settings
+.claude/

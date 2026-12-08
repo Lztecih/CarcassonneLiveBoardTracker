@@ -1,0 +1,494 @@
+"""When a move is over, scoring and claims, and who laid each tile (turn order, chess clock)."""
+from __future__ import annotations
+
+import numpy as np
+
+from carcassonne.engine import Game
+
+from .. import turn_order
+from ..grid import Lattice
+from ..templates import TILES
+from .common import CLOCK_SIDE, SEAT_DIR
+
+
+# ============================================================ chess clock (optional, --clock)
+# Pure decisions over the clock reader's switch events ({"t", "from", "to", "confirmed_at",
+# "short"/"flags"}; t = first evidence), so they can be tested without video.
+def clock_events(events: list) -> list:
+    """The switches to believe: confirmed, not a short blip."""
+    return [e for e in events if e.get("confirmed_at") is not None and not e.get("short")
+            and "short" not in (e.get("flags") or ())]
+
+
+def clock_side_at(events: list, t: float):
+    """Display running at time t ("a", "b" or None = paused / nothing known yet)."""
+    side = None
+    for e in clock_events(events):                         # in the order they were confirmed
+        if e["t"] <= t:
+            side = e["to"]
+    return side
+
+
+def clock_players(players: list, seats: dict) -> tuple:
+    """({display: player}, None) when the seats give one player to each display, else (None, why)."""
+    if len(players) != 2:
+        return None, "needs exactly two players, got %d" % len(players)
+    m = {}
+    for p in players:
+        d = CLOCK_SIDE.get((seats or {}).get(p))
+        if d is None:
+            return None, "no usable seat for %s" % p
+        if d in m:
+            return None, "%s and %s sit on the same display side (%s)" % (m[d], p, d)
+        m[d] = p
+    return m, None
+
+
+class TurnMixin:
+    """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
+
+    def _feed_clock(self, frame: np.ndarray, t: float) -> None:
+        if self.clock_reader is None and self.clock_map is None:
+            m, why = clock_players(list(self.cfg.players), self.cfg.seats)
+            if m is None:
+                self.clock_map = {}                        # ignored for the whole run
+                self.timeline.append({"t": t, "ev": "clock_off", "why": why})
+                return
+            from ..clock import ClockReader
+            self.clock_map = m
+            self.clock_reader = ClockReader(fps=4, roi=self.cfg.clock_roi)
+        if self.clock_reader is not None:
+            self.clock_reader.update(frame, t)
+
+    def _clock_events(self) -> list:
+        r = self.clock_reader
+        return [] if r is None or r.geo is None else r.events
+
+    def clock_side_at(self, t: float):
+        """Display ("a" / "b") whose clock ran at time t, from the switches known so far; None
+        when paused, before the first switch, or with no clock (off, not found)."""
+        return clock_side_at(self._clock_events(), t)
+
+    def _clock_sample(self, g: tuple, p: dict) -> str | None:
+        """Sample the clock for a tile placed live at g; remember it.  Returns the player."""
+        if not self.clock_map:
+            return None
+        ts = p["t"] - self.cfg.clock_back
+        side = self.clock_side_at(ts)
+        who = self.clock_map.get(side)
+        if who is None:
+            return None
+        self.clock_at[g] = {"side": side, "player": who, "ts": ts}
+        return who
+
+    # The newest tile is TENTATIVE while the engine is in its "meeple" phase for it:
+    # players put a tile down, look, and move it.  Nothing is banked for it (no turn
+    # end, no inferred claim) until there is real evidence the move is over.
+    def _maybe_commit(self) -> None:
+        cfg, t = self.cfg, self.t
+        if self.commit_at is not None and t >= self.commit_at:
+            self._commit("meeple")
+            return
+        if self.clear_since is not None and t - max(self.clear_since, self.last_place_t) >= cfg.commit_clear_secs:
+            self._commit("hands clear")
+        elif self.calm >= cfg.calm_frames and t - self.last_place_t >= cfg.commit_max_secs:
+            self._commit("timeout")
+
+    def _commit(self, why: str) -> None:
+        g = self.game
+        if g is None or g.phase != "meeple":
+            return
+        cell = g.last_cell
+        self.timeline.append({"t": self.t, "ev": "commit", "x": cell[0] if cell else None, "y": cell[1] if cell else None,
+                              "why": why, "after": round(self.t - self.last_place_t, 2)})
+        evidence = self.commit_at is not None
+        self.commit_at = None
+        if why == "next tile" and not evidence and cell is not None and self.cfg.assume_instant_claims:
+            # Only the next tile says this move is over.  A pre-drawn tile parked against
+            # the board looks just like that, so its inferred claim waits until it has
+            # stayed put a while (see _confirm_deferred).
+            self._end_turn(infer=False)
+            self.deferred.append({"cell": cell, "t": self.t})
+            return
+        self._end_turn()
+
+    def _confirm_deferred(self, lat: Lattice, occ: dict) -> None:
+        for d in list(self.deferred):
+            if d["cell"] not in self.game.board:
+                self.deferred.remove(d)
+            elif self.t - d["t"] >= self.cfg.claim_confirm_secs and d["cell"] in occ and not self._blocked(lat, d["cell"]):
+                self.deferred.remove(d)
+                self._apply_claim(d["cell"])
+
+    def _undo_drop_in_group(self, cell: tuple, fid: str) -> bool:
+        """The feature that this tile completes had a meeple on it that we took off a little
+        earlier ("young", "absent", "eighth" - unseen, not gone): its completion belongs to
+        that meeple.  Strike the removal from the log so the rules score the feature through
+        it, and infer no claim.  An inferred claim is only for a completed feature that no
+        meeple we ever saw stood on.  (D 803-845 s: blue's thief dropped as young 12 s before
+        blue completed its road; the 6 points went to an inferred claim, which the farmer
+        seen on the new tile later replaced - and the points were lost.)"""
+        game = self.game
+        try:
+            root = game.group_of(cell[0], cell[1], fid)
+        except Exception:
+            return False
+        if root is None:
+            return False
+        log = game.log
+        for i in range(len(log) - 1, -1, -1):
+            e = log[i]
+            if e["op"] != "remove_meeple" or self.t - float(e.get("t", self.t)) > 90.0:
+                continue
+            key = (e["x"], e["y"], e["player"])
+            if self.drop_why.get(key, ("young",))[0] == "absent":
+                continue                                   # removed on positive evidence: it was gone
+            placed = [f for f in log[:i] if f["op"] == "meeple" and (f.get("x"), f.get("y"), f.get("player")) == key
+                      and f.get("feature")]
+            if not placed or any(f["op"] == "meeple" and (f.get("x"), f.get("y"), f.get("player")) == key
+                                 for f in log[i + 1:]):
+                continue
+            try:
+                if game.group_of(key[0], key[1], placed[-1]["feature"]) != root:
+                    continue
+            except Exception:
+                continue
+            self._replay([dict(f) for k, f in enumerate(log) if k != i])
+            self.timeline.append({"t": self.t, "ev": "meeple_back", "x": key[0], "y": key[1], "player": key[2],
+                                  "why": "its feature was completed"})
+            return True
+        return False
+
+    def _apply_claim(self, cell: tuple) -> None:
+        g = self.game
+        log = [dict(e) for e in g.log]
+        idx = max(i for i, e in enumerate(log) if e["op"] == "tile" and (e["x"], e["y"]) == cell)
+        j = next((i for i in range(idx + 1, len(log)) if log[i]["op"] in ("end_turn", "tile")), len(log))
+        probe = Game.from_log(g.players, log[:j], names=g.names, seats=g.seats, start_rot=g.start_rot)
+        best = self._best_claim(probe)
+        if best is None or best[0] in self.unwatched:      # a turn we did not watch: nothing to infer
+            return
+        if self._undo_drop_in_group(best[0], best[2][1]):
+            return
+        c, who, (value, fid, ftype) = best
+        log.insert(j, {"op": "meeple", "x": c[0], "y": c[1], "player": who, "feature": fid, "uv": None, "t": log[idx].get("t", self.t)})
+        self._replay(log)
+        self.claims.add((c[0], c[1], fid))
+        self.timeline.append({"t": self.t, "ev": "claim", "x": c[0], "y": c[1], "player": who,
+                              "feature": fid, "ftype": ftype, "points": value, "inferred": True, "deferred": True})
+        self.timeline.append({"t": self.t, "ev": "score", "player": who, "points": value, "text": "inferred claim (deferred)"})
+
+    def _game_over(self, why: str) -> None:
+        """Final scoring.  Meeples taken off in the clean-up (every removal after the last
+        tile was placed) are put back: farmers never leave during play, so they were still
+        there when the game ended."""
+        g = self.game
+        if g is None or g.final is not None:
+            return
+        for d in self.deferred:                            # the game ended: those tiles were not parked
+            if d["cell"] in self.game.board:
+                self._apply_claim(d["cell"])
+        self.deferred = []
+        # The game as it stood when the last tile's turn ended: nothing legitimately
+        # leaves the board after the last turn except through final scoring, so every
+        # meeple removal after the last tile is undone - and nothing before it.
+        g = self.game
+        tiles = [i for i, e in enumerate(g.log) if e["op"] == "tile"]
+        last = tiles[-1] if tiles else 0
+        removed = [e for e in g.log[last + 1:] if e["op"] == "remove_meeple"]
+        log = g.log[:last + 1] + [e for e in g.log[last + 1:] if e["op"] != "remove_meeple"]
+        if removed:
+            self._replay(log)
+        self.game.t = self.t
+        if self.game.phase == "meeple":
+            self._end_turn()
+        self.game.final_scoring()
+        self.timeline.append({"t": self.t, "ev": "final", "scores": dict(self.game.scores), "why": why,
+                              "tiles": len(self.game.board), "restored": len(removed)})
+        self.final_watch = {"t": self.t, "why": why,
+                            "missing": {k for k, m in self.m_missing.items() if m["n"] >= self.cfg.meeple_gone_reads}}
+
+    def _withdraw_final(self, why: str) -> None:
+        """Play visibly goes on after a final: take the final back and carry on."""
+        if self.cleanup:
+            return
+        log = [dict(e) for e in self.game.log if e["op"] != "final"]
+        self._replay(log)
+        self.m_missing.clear()
+        self.final_watch = None
+        self.timeline.append({"t": self.t, "ev": "final_withdrawn", "why": why, "tiles": len(self.game.board)})
+        self.status = "stable"
+        self.dirty = True
+
+    def _pending_points(self) -> dict:
+        """Points that will be banked for each player when the tentative tile commits."""
+        g = self.game
+        if g is None or g.phase != "meeple":
+            return {}
+        key = (len(g.log), g.t)
+        if self._pending_cache and self._pending_cache[0] == key:
+            return self._pending_cache[1]
+        probe = Game.from_log(g.players, [dict(e) for e in g.log], names=g.names, seats=g.seats, start_rot=g.start_rot)
+        if self.cfg.assume_instant_claims:
+            best = self._best_claim(probe)
+            if best is not None and best[0] not in self.unwatched:
+                cell, who, (value, fid, ftype) = best
+                probe.place_meeple(cell[0], cell[1], who, feature=fid, strict=False)
+        before = dict(probe.scores)
+        probe.end_turn()
+        out = {p: int(probe.scores[p] - before[p]) for p in probe.scores}
+        self._pending_cache = (key, out)
+        return out
+
+    def _end_turn(self, infer: bool = True) -> None:
+        """Close the turn in progress and let the rules score it."""
+        g = self.game
+        if g is None or g.phase != "meeple":
+            return
+        g.t = self.t
+        if self.cfg.assume_instant_claims and infer:
+            self._instant_claim()
+            g = self.game
+        for e in g.end_turn():
+            if e["kind"] == "score":
+                self.timeline.append({"t": self.t, "ev": "score", "player": e["player"], "points": e["points"], "text": e["text"]})
+        mv = self.moves()
+        if mv:
+            self.timeline.append({"t": self.t, "ev": "cut", "move": mv[-1] if mv[-1]["t1"] is not None else None})
+        self.dirty = True
+
+    def _instant_claim(self) -> None:
+        """Completing an unclaimed city or road and taking it at once.
+
+        The meeple is on the table for a second or two, under the player's hand, and
+        is gone before the camera gets a clear look.  Competitive players all but
+        always do this, so when the tile just placed completed a feature nobody
+        owned, and its player put no meeple anywhere else this turn, the best such
+        feature is credited to them.  The event is marked as inferred.
+        """
+        best = self._best_claim(self.game)
+        if best is None or best[0] in self.unwatched:      # a turn we did not watch: nothing to infer
+            return
+        if self._undo_drop_in_group(best[0], best[2][1]):
+            return                                         # the feature had a meeple we dropped: it scores
+        g = self.game
+        cell, who, best = best
+        g.place_meeple(cell[0], cell[1], who, feature=best[1], strict=False)
+        self.claims.add((cell[0], cell[1], best[1]))
+        self.timeline.append({"t": self.t, "ev": "claim", "x": cell[0], "y": cell[1], "player": who,
+                              "feature": best[1], "ftype": best[2], "points": best[0], "inferred": True})
+
+    @staticmethod
+    def _best_claim(g):
+        """(cell, player, (value, feature, type)) of the instant claim to infer on game g, or None."""
+        cell = g.last_cell
+        if cell is None or g.meeple_this_turn:
+            return None
+        tile = g.board[cell]
+        who = tile["player"]
+        if who is None or g.meeples_left(who) <= 0:
+            return None
+        best = None
+        for f in TILES[tile["type"]]["features"]:
+            if f["type"] not in ("city", "road"):
+                continue
+            try:
+                root = g.group_of(cell[0], cell[1], f["id"])
+                if sum(g.group_meeples(root).values()) > 0 or g.open_cells(root):
+                    continue
+                value = g.group_value(root, complete=True)
+            except Exception:
+                continue
+            if best is None or value > best[0]:
+                best = (value, f["id"], f["type"])
+        if best is None:
+            return None
+        return cell, who, best
+
+    def _activity(self) -> dict | None:
+        if self.last_burst is None or self.origin_cam is None or not self.pitch:
+            return {"motion": round(self.motion, 4), "from": None}
+        v = self.last_burst - self.origin_cam
+        side = None if np.hypot(*v) < 0.5 * self.pitch else max(SEAT_DIR, key=lambda s: float(np.dot(SEAT_DIR[s], v)))
+        return {"motion": round(self.motion, 4), "from": side}
+
+    def _guess_first_player(self, g: tuple) -> None:
+        """Before any meeple has settled the order, use the side the hand came from."""
+        game, cfg = self.game, self.cfg
+        if self.place_ev or not cfg.seats or self.last_burst is None or len(game.board) > 1:
+            return
+        cx, cy = self.lat.cell_xy(*g)
+        tile_cam = self.lat.to_camera(np.array([[cx + self.pitch / 2, cy + self.pitch / 2]]))[0]
+        v = self.last_burst - tile_cam
+        if np.hypot(*v) < 0.8 * self.pitch:
+            return
+        scores = {p: float(np.dot(SEAT_DIR[s], v)) for p, s in cfg.seats.items() if s in SEAT_DIR and p in cfg.players}
+        if scores:
+            self.first_guess = max(scores, key=scores.get)
+            self._set_first(self.first_guess)
+
+    def _set_first(self, first: str) -> None:
+        """Make `first` the player of turn 1 (keeping seating order) and replay the game."""
+        game = self.game
+        if game.players[0] == first:
+            return
+        i = self.cfg.players.index(first)
+        order = self.cfg.players[i:] + self.cfg.players[:i]
+        log = [dict(e, player=None) if e["op"] == "tile" else dict(e) for e in game.log]
+        now, act = game.t, game.activity
+        if self.claims:
+            # An inferred claim belongs to whoever placed that tile - and that has just
+            # changed.  Replay once without them to learn the new owners, then put each
+            # claim back under its tile's new owner.
+            is_claim = lambda e: e["op"] == "meeple" and (e.get("x"), e.get("y"), e.get("feature")) in self.claims
+            probe = Game.from_log(order, [e for e in log if not is_claim(e)], names=game.names, seats=game.seats,
+                                  start_rot=game.start_rot)
+            for e in log:
+                if is_claim(e) and (e["x"], e["y"]) in probe.board:
+                    e["player"] = probe.board[(e["x"], e["y"])]["player"] or e["player"]
+            for ev in self.timeline:
+                if ev["ev"] == "claim" and (ev["x"], ev["y"]) in probe.board:
+                    ev["player"] = probe.board[(ev["x"], ev["y"])]["player"] or ev["player"]
+        g2 = Game.from_log(order, log, names=game.names, seats=game.seats, start_rot=game.start_rot)
+        g2.t, g2.activity = now, act
+        self.game = g2
+        self.timeline.append({"t": self.t, "ev": "order", "players": order})
+
+    def _order_steps(self) -> tuple[list, list]:
+        """The tiles in the order the engine has them, with what is known about each
+        for turn_order.infer_placers: the chance the alternation slips before it, whether
+        it was adopted after an outage, and the meeples that say who laid it."""
+        game = self.game
+        cells, times, seen = [], [], set()
+        for e in game.log:
+            if e["op"] not in ("tile", "hidden"):
+                continue
+            c = (e["x"], e["y"])
+            # a hidden move (tile laid where it cannot be read) is a turn like any other:
+            # it advances the alternation, it simply has no evidence of its own
+            if c == (0, 0) or c in seen or (c not in game.board and c not in game.hidden):
+                continue
+            seen.add(c)
+            cells.append(c)
+            times.append(float(e.get("t", 0.0)))
+        outages = [e["t"] for e in self.timeline if e["ev"] in ("lost", "relocate", "resync")]
+        found = [e["t"] for e in self.timeline if e["ev"] in ("relocate", "resync")]
+        steps = []
+        for i, (c, t) in enumerate(zip(cells, times)):
+            slip = turn_order.SLIP
+            if i:
+                gap = t - times[i - 1]
+                # a tile missed in between costs a turn's time: long gaps hide slips a little more often
+                slip *= min(max(gap / 30.0, 0.5), 3.0)
+                if any(times[i - 1] < o <= t for o in outages) or gap < 1.0:
+                    slip = turn_order.SLIP_GAP             # lost / relocated / resynced, or tiles adopted together
+            # (a full play area is no slip by itself - measured: it cost G four placers;
+            #  a tile laid there unseen is counted as a hidden move instead, see _watch_edge)
+            if i + 1 < len(times) and times[i + 1] - t < 1.0:
+                slip = max(slip, turn_order.SLIP_GAP)
+            # adopted together just after the board was found again: laid some time before,
+            # outside the alternation of the tiles laid live
+            close = (i and t - times[i - 1] < 5.0) or (i + 1 < len(times) and times[i + 1] - t < 5.0)
+            free = bool(close) and any(0.0 <= t - o <= 30.0 for o in found)
+            ev = list(self.place_ev.get(c, []))
+            if "placer" in self.cfg.clock and c in self.clock_at:
+                ev.append((self.clock_at[c]["player"], turn_order.P_CLOCK))   # whose clock ran as it was laid
+            steps.append({"slip": slip, "free": free, "ev": ev})
+        return cells, steps
+
+    def _placer(self, c: tuple):
+        g = self.game
+        return g.board[c]["player"] if c in g.board else g.hidden.get(c, {}).get("player")
+
+    def _rehome_claims(self) -> None:
+        """An inferred instant claim belongs to whoever laid its tile.  A turn inserted into
+        the past (hidden move, dated tile) shifts the alternation of every later tile in the
+        replay without any re-ordering, so the claims must follow (G gseg8: two claims kept
+        the old placer after the hidden move at turn 29 went in)."""
+        game = self.game
+        log, changed = [dict(e) for e in game.log], False
+        for e in log:
+            c = (e.get("x"), e.get("y"))
+            if e["op"] == "meeple" and (c[0], c[1], e.get("feature")) in self.claims and c in game.board:
+                who = game.board[c]["player"]
+                if who is not None and e["player"] != who:
+                    e["player"], changed = who, True
+        if changed:
+            self._replay(log)
+            for ev in self.timeline:
+                if ev["ev"] == "claim" and (ev["x"], ev["y"]) in self.game.board:
+                    ev["player"] = self.game.board[(ev["x"], ev["y"])]["player"] or ev["player"]
+
+    def _reorder(self) -> None:
+        """Re-decide who laid every tile (turn_order.infer_placers) and, if that changed,
+        replay the game with the placer written on each tile and every inferred instant
+        claim moved to its tile's new placer."""
+        game = self.game
+        if game is None or game.final is not None:
+            return
+        self._rehome_claims()
+        game = self.game
+        cells, steps = self._order_steps()
+        if not cells:
+            return
+        players = list(self.cfg.players)
+        out = turn_order.infer_placers(players, steps, first=self.first_guess or game.players[0])
+        new = dict(zip(cells, out))
+        changed = [c for c in cells if self._placer(c) != new[c]]
+        if not changed:
+            return
+        log = [dict(e) for e in game.log]
+        # meeples put on a tile in that tile's own turn (between its tile op and the end of
+        # the turn): only those can stand for its placer's move; one found later on the old
+        # tile (often a stray or seam sighting) says nothing about what was done in that turn
+        mine, turn_cell = set(), None
+        for e in log:
+            if e["op"] == "tile":
+                turn_cell = (e["x"], e["y"])
+            elif e["op"] == "end_turn":
+                turn_cell = None
+            elif e["op"] == "meeple" and (e.get("x"), e.get("y")) == turn_cell \
+                    and (e.get("x"), e.get("y"), e.get("feature")) not in self.claims:
+                mine.add((e["x"], e["y"], e["player"]))
+        drop = set()
+        for e in log:
+            c = (e.get("x"), e.get("y"))
+            if e["op"] in ("tile", "hidden") and c in new:
+                e["player"] = new[c]
+            elif e["op"] == "meeple" and (c[0], c[1], e.get("feature")) in self.claims and c in new:
+                e["player"] = new[c]
+                if (c[0], c[1], new[c]) in mine:           # the placer has a meeple of its own there: no instant claim
+                    drop.add((c[0], c[1], e.get("feature")))
+        if drop:
+            log = [e for e in log if not (e["op"] == "meeple" and (e.get("x"), e.get("y"), e.get("feature")) in drop)]
+            self.claims -= drop
+        for ev in self.timeline:
+            if ev["ev"] == "claim" and (ev["x"], ev["y"]) in new and (ev["x"], ev["y"], ev["feature"]) in self.claims:
+                ev["player"] = new[(ev["x"], ev["y"])]
+        i = players.index(out[0])
+        order = players[i:] + players[:i]
+        now, act = game.t, game.activity
+        g2 = Game.from_log(order, log, names=game.names, seats=game.seats, start_rot=game.start_rot)
+        g2.t, g2.activity = now, act
+        self.game = g2
+        self._pending_cache = None
+        self.timeline.append({"t": self.t, "ev": "order", "players": order, "changed": [list(c) for c in changed],
+                              "dropped_claims": [list(d) for d in drop]})
+        self.dirty = True
+
+    def _replay(self, log: list) -> None:
+        """Rebuild the engine from a corrected log (scores are recomputed retroactively)."""
+        game = self.game
+        now, act = self.t, game.activity
+        g2 = Game.from_log(game.players, log, names=game.names, seats=game.seats, start_rot=game.start_rot)
+        g2.t, g2.activity = now, act
+        self.game = g2
+        self.dirty = True
+
+    def _placed_at(self) -> dict:
+        """Engine time each cell's tile was (last) placed."""
+        out = {}
+        for e in self.game.log:
+            if e["op"] == "tile":
+                out[(e["x"], e["y"])] = e.get("t", 0.0)
+        return out

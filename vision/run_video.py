@@ -1,0 +1,145 @@
+"""Run the tracker over a recorded game as fast as possible and report what it saw.
+
+    python -m vision.run_video data/footage/wc2026/final_4fps.mp4 \
+        --roi 640,0,1400,1010 --players blue,yellow --seats blue=north,yellow=south \
+        --names "blue=Player 1,yellow=Player 2" --out data/runs/wc2026.json
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import cv2
+
+from .tracker import GameTracker, TrackerConfig
+from .jsonio import save_json
+
+
+def parse_map(s: str | None) -> dict:
+    return dict(kv.split("=", 1) for kv in s.split(",")) if s else {}
+
+
+CLOCK_USES = ("placer",)   # commit and gate were tried and archived (archive/README.md)
+
+
+def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
+    """Tracker settings from parsed arguments (add_args); shared by run_video and server.app.
+
+    `error(msg)` is called for a bad flag value (argparse's ap.error); default raises ValueError."""
+    uses = frozenset(filter(None, (getattr(a, "clock", "") or "").split(",")))   # --clock placer
+    if uses - set(CLOCK_USES):
+        msg = "--clock: unknown use(s) %s" % ",".join(sorted(uses - set(CLOCK_USES)))
+        if error:
+            error(msg)
+        raise ValueError(msg)
+    cfg = TrackerConfig(players=a.players.split(","), names=parse_map(a.names), seats=parse_map(a.seats),
+                        roi=tuple(int(v) for v in a.roi.split(",")) if a.roi else None,
+                        cnn=False if getattr(a, "no_cnn", False) else None)
+    if source:
+        cfg.source = source
+    for flag in filter(None, (getattr(a, "det", "") or "").split(",")):    # e.g. --det gate,locate,snap
+        setattr(cfg, "det_" + flag, True)
+    cfg.clock = uses
+    if getattr(a, "clock_roi", None):
+        cfg.clock_roi = tuple(int(v) for v in a.clock_roi.split(","))
+    return cfg
+
+
+def make_tracker(a, cfg: TrackerConfig) -> GameTracker:
+    """A fresh tracker, or the one saved in --resume DIR."""
+    return GameTracker.resume(cfg, a.resume) if getattr(a, "resume", None) else GameTracker(cfg)
+
+
+def add_args(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("--roi", default=None, help="play area in camera pixels: x0,y0,x1,y1")
+    ap.add_argument("--players", default="red,blue", help="meeple colours in turn order")
+    ap.add_argument("--names", default=None, help="colour=Name,colour=Name")
+    ap.add_argument("--seats", default=None, help="colour=north|south|east|west (side of the camera frame)")
+    ap.add_argument("--no-cnn", action="store_true", help="template classifier only (ignore models/tile_cnn.pt)")
+    ap.add_argument("--save", default=None, help="folder: rewrite state.json and a keyframe at every turn cut")
+    ap.add_argument("--det", default="", help="trained-detector steps to switch on: gate,locate,snap")
+    ap.add_argument("--clock", default="", help="chess-clock uses to switch on: placer (two players, seats needed)")
+    ap.add_argument("--clock-roi", default=None, help="search box for the chess clock in camera pixels: x0,y0,x1,y1")
+    ap.add_argument("--resume", default=None, help="folder written by --save: start from that game, board to be re-found")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("video")
+    add_args(ap)
+    ap.add_argument("--start", type=float, default=0.0, help="seconds into the file")
+    ap.add_argument("--end", type=float, default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--checkpoints", default="", help="comma-separated video times at which to print the scores")
+    ap.add_argument("--trace-edge", action="store_true", help="record every look at cells cut by the play-area edge")
+    a = ap.parse_args()
+
+    cap = cv2.VideoCapture(a.video)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 4.0
+    if a.start:
+        cap.set(cv2.CAP_PROP_POS_MSEC, a.start * 1000)
+    tr = make_tracker(a, build_config(a, error=ap.error))
+    tr.trace_edge = a.trace_edge
+    t0 = time.time()
+    n = 0
+    shown = 0
+    saved = 0
+    marks = sorted(float(v) for v in a.checkpoints.split(",") if v)
+    snapshots = []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        t = a.start + n / fps
+        n += 1
+        if a.end and t > a.end:
+            break
+        tr.process(frame, t)
+        if a.save and any(e["ev"] == "cut" for e in tr.timeline[saved:]):
+            tr.save_state(a.save, frame)
+        saved = len(tr.timeline)
+        while marks and t >= marks[0]:
+            st = tr.state()
+            if st:
+                g = tr.game
+                snap = {"t": marks[0], "tiles": len(st["board"]["tiles"]),
+                        "players": {p["id"]: {"score": p["score"], "projected": p["projected"], "meeples_left": p["meeples_left"]}
+                                    for p in st["players"]},
+                        "meeples": [{"x": m["x"], "y": m["y"], "player": m["player"], "feature": m["fid"],
+                                     "feature_type": g.nodes[m["nid"]]["type"]} for m in g.meeples]}
+                snapshots.append(snap)
+                print(f"== checkpoint {marks[0]:.0f}s: {snap['tiles']} tiles  " + "  ".join(
+                    f"{k} {v['score']} ({v['projected']}) meeples left {v['meeples_left']}" for k, v in snap["players"].items()))
+            marks.pop(0)
+        if not a.quiet:
+            for e in tr.timeline[shown:]:
+                if e["ev"] in ("start", "tile", "correct", "order", "aside", "score", "retract", "final"):
+                    extra = {k: v for k, v in e.items() if k not in ("t", "ev")}
+                    print(f"{e['t']:7.1f}s {e['ev']:7s} {extra}")
+            shown = len(tr.timeline)
+    wall = time.time() - t0
+    g = tr.game
+    print(f"\nprocessed {n} frames ({n / fps:.0f}s of video) in {wall:.0f}s wall = {n / fps / max(wall, 1e-6):.1f}x real time")
+    if g is None:
+        print("no game found")
+        return
+    st = tr.state()
+    print(f"tiles on board: {len(g.board)}   bag: {st['bag']['remaining']}   turn {st['turn']['number']}")
+    for p in st["players"]:
+        print(f"  {p['name']:18s} score {p['score']:3d}  projected {p['projected']:3d}  meeples left {p['meeples_left']}")
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        board = [{"x": x, "y": y, "type": t["type"], "rot": t["rot"], "turn": t["turn"], "player": t["player"]}
+                 for (x, y), t in sorted(g.board.items(), key=lambda kv: kv[1]["turn"])]
+        save_json({"video": a.video, "timeline": tr.timeline, "prof": tr.prof, "roi": list(tr.cfg.roi or []), "board": board, "moves": tr.moves(), "edge_trace": tr.edge_trace,
+                   "near_blobs": [{"x": k[0], "y": k[1], "colour": k[2], "n": v["n"], "area": round(v["area"] / v["n"], 4),
+                                   "t0": v["t0"], "t1": v["t1"]} for k, v in tr.near_blobs.items()],
+                   "meeple_areas": {c: v[-4000:] for c, v in tr.m_areas.items()}, "engine_log": g.log, "final_state": st, "checkpoints": snapshots,
+                   "origin_cam": tr.origin_cam.tolist(), "lattice": {"angle": tr.angle, "pitch": tr.pitch}}, a.out, indent=1, default=float)
+        print("saved", a.out)
+
+
+if __name__ == "__main__":
+    main()

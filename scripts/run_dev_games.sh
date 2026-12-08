@@ -1,0 +1,38 @@
+#!/bin/bash
+# Run the tracker once on every development game (h only when named) and write data/runs/<game>_<TAG>.{json,log}.
+#   scripts/run_dev_games.sh m1            # all six games, one after another (about 80 minutes)
+#   scripts/run_dev_games.sh m1 g e        # only the games named (a b c d e g h i)
+#   DET=gate,locate,snap scripts/run_dev_games.sh d1   # same, with the trained per-tile detector switched on
+#   CLOCK=placer scripts/run_dev_games.sh k1   # same, reading the chess clock beside the board
+# Games H and I (development games since their clean tests) run only when named. No untouched game is left.
+cd "$(dirname "$0")/.." || exit 1
+TAG=${1:?usage: run_dev_games.sh TAG [games...]}; shift
+GAMES=${*:-g e d a b c}
+PY=.venv/bin/python
+P="--players blue,yellow --seats blue=north,yellow=south"
+X="${DET:+--det $DET} ${CLOCK:+--clock $CLOCK}"   # DET=gate,locate,snap: trained per-tile detector; CLOCK=...: chess clock
+seq_() { python3 -c "print(','.join(str(t) for t in range($1,$2,$3)))"; }
+for g in $GAMES; do
+  case $g in
+    a) $PY -u -m vision.run_video data/footage/wc2026/final_4fps.mp4 --start 365 --end 2450 --roi 640,0,1400,1010 $P $X \
+         --checkpoints "$(seq_ 620 2381 80)" --out data/runs/final_$TAG.json > data/runs/final_$TAG.log 2>&1 ;;
+    b) $PY -u -m vision.run_video data/footage/wc2026_semi/semi_4fps.mp4 --start 92 --end 2060 --roi 680,40,1360,1080 $P $X \
+         --checkpoints "$(seq_ 100 2061 20)" --out data/runs/semi_$TAG.json > data/runs/semi_$TAG.log 2>&1 ;;
+    c) $PY -u -m vision.run_video data/footage/wc2026_qf/qf_4fps.mp4 --start 112 --end 1645 --roi 650,60,1570,1010 $P $X \
+         --checkpoints "$(seq_ 120 1646 20)" --out data/runs/qf_$TAG.json > data/runs/qf_$TAG.log 2>&1 ;;
+    d) $PY -u -m vision.run_video data/footage/wc2026_r/game_d_4fps.mp4 --start 60 --end 1780 --roi 650,60,1800,1010 $P $X \
+         --checkpoints "$(seq_ 130 1631 60)" --out data/runs/d_$TAG.json > data/runs/d_$TAG.log 2>&1 ;;
+    e) $PY -u -m vision.run_video data/footage/wc2026_r/game_e_4fps.mp4 --start 10 --end 1960 --roi 650,0,1500,1010 $P $X \
+         --checkpoints "112,$(seq_ 140 1821 60),1848,1880,1940" --out data/runs/e_$TAG.json > data/runs/e_$TAG.log 2>&1 ;;
+    g) # the true first player is yellow; blue,yellow is passed on purpose (an operator can get it wrong)
+       $PY -u -m vision.run_video data/footage/wc2026_r/game_g_4fps.mp4 --start 200 --end 1960 --roi 650,0,1500,1010 $P $X \
+         --checkpoints "400,445,$(seq_ 505 1766 60),1803,1825,1885,1945" --out data/runs/g_$TAG.json > data/runs/g_$TAG.log 2>&1 ;;
+    h) $PY -u -m vision.run_video data/footage/wc2026_r/game_h_4fps.mp4 --start 120 --end 2100 --roi 650,0,1800,1010 $P $X \
+         --checkpoints "$(seq_ 172 1913 60),1798,1975" --out data/runs/h_$TAG.json > data/runs/h_$TAG.log 2>&1 ;;
+    i) # the true first player is yellow; blue,yellow is passed on purpose (as in the clean test, data/runs/i_test1.json)
+       $PY -u -m vision.run_video data/footage/wc2026_r/game_i_4fps.mp4 --start 300 --end 2190 --roi 650,0,1800,1010 $P $X \
+         --checkpoints "$(seq_ 360 1981 60),2045,2160" --out data/runs/i_$TAG.json > data/runs/i_$TAG.log 2>&1 ;;
+    *) echo "unknown game: $g" >&2 ;;
+  esac
+done
+echo "$GAMES" > data/runs/${TAG}_done.txt
