@@ -11,6 +11,7 @@
 | `vision/classify.py`, `edges.py` | Which tile is in a cell: template match + edge reading + shield detector |
 | `vision/solve.py` | Rules as error correction (edges must match, bag counts) |
 | `vision/meeples.py`, `features.py` | Meeple detection and which feature a meeple claims |
+| `vision/meeple_cnn.py`, `build_meeple_set.py`, `train_meeple_cnn.py`, `meeple_pose_logo.py` | The optional pose CNN for meeples: model, crops from the answer keys, training, leave-one-game-out experiment |
 | `vision/dataset.py`, `augment.py`, `cnn_model.py`, `train_cnn.py`, `eval_cnn.py`, `eval_games.py` | Harvest crops, train and evaluate the CNN; `eval_games` scores variants crop by crop on other games |
 | `vision/det_*.py` | The trained per-tile detector: dataset, synthetic boards, model, training, grid mapping, evaluation, tracker API |
 | `vision/compare_run.py`, `compare_scores.py`, `compare_turns.py` | Score a tracked game against the real board, the broadcast's scores, and a turn-by-turn answer key |

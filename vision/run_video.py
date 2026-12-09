@@ -15,6 +15,8 @@ import cv2
 from .tracker import GameTracker, TrackerConfig
 from .jsonio import save_json
 
+DEFAULT_WEIGHTS = "default"            # --meeple-cnn given without a file: models/meeple_cnn.pt
+
 
 def parse_map(s: str | None) -> dict:
     return dict(kv.split("=", 1) for kv in s.split(",")) if s else {}
@@ -41,6 +43,9 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
     for flag in filter(None, (getattr(a, "det", "") or "").split(",")):    # e.g. --det gate,locate,snap
         setattr(cfg, "det_" + flag, True)
     cfg.clock = uses
+    if getattr(a, "meeple_cnn", None):                                      # --meeple-cnn [WEIGHTS]
+        cfg.meeple_cnn = True
+        cfg.meeple_cnn_model = None if a.meeple_cnn == DEFAULT_WEIGHTS else a.meeple_cnn
     if getattr(a, "clock_roi", None):
         cfg.clock_roi = tuple(int(v) for v in a.clock_roi.split(","))
     if getattr(a, "read_past_roi", None):
@@ -66,6 +71,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--resume", default=None, help="folder written by --save: start from that game, board to be re-found")
     ap.add_argument("--read-past-roi", type=float, default=0.0,
                     help="read tiles beside the board up to this many tile widths beyond --roi (0 = off; try 1)")
+    ap.add_argument("--meeple-cnn", nargs="?", const=DEFAULT_WEIGHTS, default=None, metavar="WEIGHTS",
+                    help="read the pose of yellow meeples with the trained CNN instead of the silhouette "
+                         "(weights: models/meeple_cnn.pt unless a file is given)")
 
 
 def main() -> None:

@@ -98,7 +98,8 @@ your own video, and the trained classifier and detector are skipped until you tr
   figure stands or lies (lying = farmer) often cannot be told from above at about 60 px
   per tile: on games G and H the pose reader is unsure about 13 of 24 blue figures (2 of
   23 yellow ones) and then goes by where the figure stands. A CNN trained for it was
-  confidently wrong on 3 to 6 of those 24, whatever was tried, so it is not used for blue.
+  confidently wrong on 3 to 6 of those 24, whatever was tried, so it is not used for blue
+  ([guide/models.md](guide/models.md)).
   Better pictures of blue figures (closer, or higher resolution) are what is missing.
 - A meeple placed and taken back within a second or two can only be guessed.
 - Live scores are less sure than the move log: on these three games a player's final score
@@ -110,11 +111,11 @@ your own video, and the trained classifier and detector are skipped until you tr
 |---|---|
 | [guide/usage.md](guide/usage.md) | Options, the screen, camera setup, a moved board, tiles beyond the play area, a new table |
 | [guide/results.md](guide/results.md) | How accuracy is measured and every result, game by game |
-| [guide/models.md](guide/models.md) | Training the tile classifier and the tile detector |
+| [guide/models.md](guide/models.md) | Training the tile classifier, the tile detector and the meeple pose CNN |
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (246 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (255 tests).
 
 ## Credits
 

@@ -59,6 +59,7 @@ class _Det:
 
 
 class _M:
+    colour = "blue"                                        # a real Meeple always has one
     pts = np.zeros((4, 2), np.float32) + 0.5
 
 

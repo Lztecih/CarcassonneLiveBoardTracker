@@ -60,6 +60,7 @@ class Meeple:
     pbox: tuple | None = None                 # board-frame patch round the figure, for pose()
     keep: np.ndarray | None = None            # board / not-table pixels of that patch
     inside: np.ndarray | None = None          # board pixels of that patch (tile cells, slightly grown)
+    centre: tuple[float, float] | None = None # the blob's centroid in board-frame pixels (pose CNN crop)
 
 
 # A meeple's outline seen from straight above when it lies on its back (unit box, y
@@ -287,6 +288,7 @@ class MeepleDetector:
                                   (pa + x0, pb + y0, pc + x0, pd + y0), keep_all[pb:pd, pa:pc].copy(),
                                   on_board[pb:pd, pa:pc].astype(bool)))
                 out[-1].aspect, out[-1].extent = float(aspect), float(extent)      # debugging aids
+                out[-1].centre = (float(cx), float(cy))                            # blob centroid, board frame
         return out
 
     @staticmethod

@@ -117,6 +117,13 @@ class TrackerConfig:
     farmers_lie_down: bool = True                        # table convention: lying meeple = farmer, standing = anything else
     pose_lying_above: float = -0.09                      # pooled silhouette score above which a meeple lies (meeples.pose)
     pose_standing_below: float = -0.13                   # ... and below which it stands; in between: unknown
+    meeple_cnn: bool = False                             # pose looks from the trained CNN (vision/meeple_cnn.py) instead
+                                                         # of the silhouette, at every position in the picture
+    meeple_cnn_model: str | None = None                  # ... weights (None: models/meeple_cnn.pt)
+    meeple_cnn_colours: tuple = ("yellow",)              # ... for these colours only (blue: on G and H every model tried
+                                                         # read 3 to 6 of 24 figures confidently wrong, the silhouette 0)
+    meeple_cnn_lying: float = 0.7                       # ... pooled (median) P(lying) above which a meeple lies
+    meeple_cnn_standing: float = 0.3                     # ... and below which it stands; in between: unknown
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right
@@ -217,6 +224,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.table_any: dict = {}                        # every lattice cell in the play area -> last look showing table
         self.hidden_table: dict = {}                     # hidden move's cell -> looks showing table again
         self.edge_watch: dict = {}                       # cells cut by the play-area edge -> {table looks, tile since}
+        self.pose_cnn = None                             # meeple_cnn: the net, loaded at the first look that needs it
         self.past = PastRoi()                            # read_past_roi: cells beside the board beyond the play area
         self.drop_why: dict = {}                         # meeple key -> (why it was taken off, when)
         self.claims_unseen: set = set()                  # inferred claims that stand for a meeple we never saw

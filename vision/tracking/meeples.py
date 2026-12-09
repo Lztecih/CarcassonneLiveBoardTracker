@@ -90,7 +90,7 @@ class MeepleMixin:
                                                 "pose": [], "miss": 0})
             q["n"] += 1
             q["u"].append(m.u); q["v"].append(m.v); q["lying"].append(m.lying)
-            q["pose"].append(self.det.pose(board, m))
+            q["pose"].append(self._pose_look(board, m))
             if m.pts is not None:
                 q["pts"].append(m.pts)
             # On the newest tile a meeple is expected: two clean looks confirm it.  On an
@@ -255,9 +255,26 @@ class MeepleMixin:
                 return k2
         return None
 
-    def _pose_readable(self, cell: tuple) -> bool:
-        """Silhouettes near the top / bottom of the picture are seen at a slant."""
-        if self.lat is None:
+    def _cnn_pose(self, colour: str | None) -> bool:
+        """Is this colour's pose read by the CNN (cfg.meeple_cnn, cfg.meeple_cnn_colours)?"""
+        return self.cfg.meeple_cnn and colour in self.cfg.meeple_cnn_colours
+
+    def _pose_look(self, board: np.ndarray, m) -> float | None:
+        """One pose look at a figure: the silhouette score (meeples.pose), or for a colour
+        read by the CNN its P(lying) from a crop round the blob."""
+        if not self._cnn_pose(m.colour):
+            return self.det.pose(board, m)
+        if m.centre is None or self.lat is None:
+            return None
+        if self.pose_cnn is None:
+            from ..meeple_cnn import MeeplePoseCNN
+            self.pose_cnn = MeeplePoseCNN(self.cfg.meeple_cnn_model)
+        return self.pose_cnn.read(board, *m.centre, self.lat.pitch)
+
+    def _pose_readable(self, cell: tuple, colour: str | None = None) -> bool:
+        """Silhouettes near the top / bottom of the picture are seen at a slant (the CNN,
+        trained on figures all over the picture, reads them anyway)."""
+        if self.lat is None or self._cnn_pose(colour):
             return True
         cy = self._cam_point(cell)[1]
         h = self.lat.size[1]
@@ -272,7 +289,7 @@ class MeepleMixin:
             return                                         # already in the game on the neighbouring tile
         lying_votes = float(np.mean(q["lying"]))
         # pose from the silhouette, pooled over the looks so far (refined later, see _refine_meeple)
-        lying = self._pose_of(q.get("pose", [])) if self._pose_readable((x, y)) else None
+        lying = self._pose_of(q.get("pose", []), colour) if self._pose_readable((x, y), colour) else None
         pts = np.concatenate(q["pts"][-3:]) if q.get("pts") else None
         self.m_foot[key] = {"pts": pts, "u": u, "v": v, "lying": lying, "t": self.t, "first": q.get("t0", self.t),
                             "hist": list(q["pts"][-3:]), "n": 0, "poses": list(q.get("pose", [])), "late": []}
@@ -434,12 +451,15 @@ class MeepleMixin:
         self._replay([dict(e) for k_, e in enumerate(log) if k_ != rem])
         return True
 
-    def _pose_of(self, scores: list) -> bool | None:
-        """Pool silhouette readings: True lying, False standing, None not sure."""
+    def _pose_of(self, scores: list, colour: str | None = None) -> bool | None:
+        """Pool the pose looks of one figure (silhouette scores, or the CNN's P(lying) for a
+        colour it reads): True lying, False standing, None not sure."""
         vals = [s_ for s_ in scores if s_ is not None]
         if len(vals) < 2:
             return None
         med = float(np.median(vals))
+        if self._cnn_pose(colour):                         # looks are the CNN's P(lying)
+            return True if med > self.cfg.meeple_cnn_lying else False if med < self.cfg.meeple_cnn_standing else None
         if med > self.cfg.pose_lying_above:
             return True
         if med < self.cfg.pose_standing_below:
@@ -466,14 +486,14 @@ class MeepleMixin:
         foot["hist"].append(m.pts)
         del foot["hist"][:-16]                             # all the looks of the move, pooled
         foot["pts"] = np.concatenate(foot["hist"])
-        s_ = self.det.pose(board, m)
+        s_ = self._pose_look(board, m)
         foot["poses"].append(s_)
         if self.t - foot.get("first", foot["t"]) >= self.cfg.meeple_pose_settle:
             foot.setdefault("late", []).append(s_)
-        readable = self._pose_readable(key[:2])
+        readable = self._pose_readable(key[:2], key[2])
         late = [v for v in foot.get("late", []) if v is not None]
-        early_says = self._pose_of(foot["poses"]) if readable else None
-        foot["lying"] = (self._pose_of(late) if len(late) >= 2 else early_says) if readable else None
+        early_says = self._pose_of(foot["poses"], key[2]) if readable else None
+        foot["lying"] = (self._pose_of(late, key[2]) if len(late) >= 2 else early_says) if readable else None
         if foot["n"] < self.cfg.meeple_refine_reads:
             return
         if readable and len(late) < 2 and early_says is not None \

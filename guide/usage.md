@@ -14,6 +14,8 @@ In `video` and `camera` modes the server also takes the tracker options of
   and boxes outside it.
 - `--read-past-roi N` also read tiles laid up to N tile widths beyond the play area (off by
   default; 1 was tested, see "Tiles beyond the play area").
+- `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
+  instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
   from" hint.
 

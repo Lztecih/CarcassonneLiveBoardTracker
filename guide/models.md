@@ -115,3 +115,62 @@ The detector takes 0.17 s per frame, the classical single-frame read 2.4 s.
 The tracker uses it only when asked (`run_video --det gate,locate,snap`): `gate` places a
 tile only where the detector also sees one, `locate` re-finds a moved board, `snap` cuts
 each tile's crop at its detected centre and angle instead of the lattice's.
+
+## The meeple pose CNN (optional, yellow meeples only)
+
+Whether a meeple stands or lies decides what it claims (lying = farmer). `models/meeple_cnn.pt`
+reads that from a crop round the figure: three conv blocks, 51.6k parameters, input the middle
+40 px of a patch at 48 px per tile, output P(lying). The colour detector still finds the figures;
+with `--meeple-cnn` the net replaces the silhouette test for **yellow** meeples. It is off by
+default, and blue meeples always keep the silhouette test (see below).
+
+```bash
+# 1. crops of the figures in the answer keys, labelled standing / lying (game I is refused)
+.venv/bin/python -m vision.build_meeple_set data/meeple_pose a,b,c,d,e,f,g,h
+# 2. train on five games; G, H and E are held out to validate
+.venv/bin/python -m vision.train_meeple_cnn --train a,b,c,d,f --val g,h,e --out models/meeple_cnn.pt
+# 3. use it
+.venv/bin/python -m vision.run_video VIDEO ... --meeple-cnn
+```
+
+Whole moves right of 71, decoded, with `--clock placer --det gate,locate,snap`:
+
+| | Game G | Game H | Game I |
+|---|---|---|---|
+| silhouette test | 64 | 67 | 66 |
+| `--meeple-cnn` | 64 | 68 | 66 |
+| `--read-past-roi 1` | 66 | 68 | 67 |
+| `--read-past-roi 1 --meeple-cnn` | 66 | 68 | 67 |
+
+So it gains one move on H, and nothing once tiles beyond the play area are read: the move it
+fixes (H, turn 41) comes out right there anyway. G and H were looked at while it was built;
+game I was run once for each row.
+
+### Why not blue
+
+Blue is where the meeple errors are: of the 9 wrong meeple decisions on G, H and I, 7 are blue,
+and all 5 with the meeple on the wrong feature. The net does not fix that. Leave-one-game-out
+over games A to H (train on seven, judge the figures of the eighth; a figure is called lying
+above a median P(lying) of 0.7, standing below 0.3, unsure in between), for the 24 blue figures
+of G and H:
+
+| | Right | Unsure | Wrong |
+|---|---|---|---|
+| silhouette test (in use) | 11 | 13 | 0 |
+| v0: the shipped recipe | 17 | 1 | 6 |
+| v1: more real figures (58 blue figures became 90) | 18 | 1 | 5 |
+| v2: v1 + yellow lying figures recoloured blue | 19 | 2 | 3 |
+| v3: v1 + the figure's place in the picture as an input | 18 | 0 | 6 |
+| v4: v1 at 64 px per tile | 20 | 0 | 4 |
+
+An unsure figure falls back on where it stands, which is mostly right; a confidently wrong one
+overrides that. Three blue figures (G turn 42, H turns 26 and 64) are wrong in every variant: at
+about 60 px per tile they look like the other pose from above. The added figures do help
+elsewhere (blue lying figures right over all eight games: 14 of 22 with v0, 20 of 22 with v1),
+so better pictures of blue figures, not more of the same, are what is missing.
+
+```bash
+.venv/bin/python -m vision.build_meeple_set data/meeple_pose a,b,c,d,e,f,g,h \
+    --max-crops 80 --store-side 64 --harvest --seams --window 900 --prefix set2
+.venv/bin/python -m vision.meeple_pose_logo --variant v1 --epochs 20 --out data/meeple_pose/logo_v1.json
+```
