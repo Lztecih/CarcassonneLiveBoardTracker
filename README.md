@@ -7,7 +7,7 @@ in the bag.
 
 ![The dashboard following a recorded game](guide/img/demo.gif)
 
-*A recorded game from its first moves to its last, in 18 seconds. From the left: the camera, the board as the system
+*Turns 18 to 29 of a recorded game, sped up. From the left: the camera, the board as the system
 read it, the move list, the tiles left in the bag, the scores. Player names are replaced
 by Lz1 and Lz2.*
 
