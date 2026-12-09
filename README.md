@@ -24,7 +24,8 @@ answer keys made by hand:
 
 A whole move counts only if the tile, its cell and rotation, the player and the meeple
 decision are all right. The player is right on all 213 moves. Of the 12 moves missed,
-9 are meeple decisions and 3 are tiles the camera never showed whole.
+9 are meeple decisions (7 of them blue meeples, see [Limits](#limits)) and 3 are tiles the
+camera never showed whole.
 
 G and H were used to build the system. Game I was kept out of tuning and run once per
 change. Settings: `--clock placer --det gate,locate,snap --read-past-roi 1`, then
@@ -92,8 +93,14 @@ your own video, and the trained classifier and detector are skipped until you tr
   come from one broadcast with a blue cloth; on a second table (black cloth) only tile
   finding was tried.
 - A tile that is never wholly in the picture is not read (two each in games G and H).
-- Meeples are the weak part: 9 of the 12 wrong moves. One placed and taken back within a
-  second or two can only be guessed.
+- **Blue meeples are still a real problem.** Of the 9 wrong meeple decisions, 7 are blue,
+  and all 5 where a meeple was seen but put on the wrong feature are blue. Whether a blue
+  figure stands or lies (lying = farmer) often cannot be told from above at about 60 px
+  per tile: on games G and H the pose reader is unsure about 13 of 24 blue figures (2 of
+  23 yellow ones) and then goes by where the figure stands. A CNN trained for it was
+  confidently wrong on 3 to 6 of those 24, whatever was tried, so it is not used for blue.
+  Better pictures of blue figures (closer, or higher resolution) are what is missing.
+- A meeple placed and taken back within a second or two can only be guessed.
 - Live scores are less sure than the move log: on these three games a player's final score
   was off by 7 to 24 points.
 
