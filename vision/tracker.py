@@ -34,7 +34,8 @@ from .classify import S, TileClassifier
 from .grid import Lattice
 from .meeples import MeepleDetector
 from .jsonio import load_json
-from .tracking.board import BoardMixin
+from .tracking.board import BoardMixin, PastRoi
+from .tracking.common import changed_px, grey_thumb
 from .tracking.meeples import MeepleMixin
 from .tracking.relocate import RelocateMixin
 from .tracking.tiles import TileMixin
@@ -96,6 +97,9 @@ class TrackerConfig:
     det_snap: bool = False                               # step 3: cut a candidate's crop at the detected tile's centre
     det_gate: bool = False                               # step 1: place / fill only where the trained detector sees a tile
     hidden_secs: float = 10.0                            # a cell cut by the play-area edge tile-covered this long = a hidden move
+    read_past_roi: float = 0.0                           # tiles beside the board may be read this many tile widths beyond the
+                                                         # play area (inside the picture, on cloth seen bare before); 0 = off
+    past_roi_cost: float = 450.0                         # ... only if the best legal match costs at most this
     final_after: float = 15.0                            # calm seconds after the 72nd tile before final scoring
     assume_instant_claims: bool = True                   # a feature completed unclaimed is taken to be claimed and scored
                                                          # on the spot by the player who completed it (never seen on camera)
@@ -213,6 +217,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.table_any: dict = {}                        # every lattice cell in the play area -> last look showing table
         self.hidden_table: dict = {}                     # hidden move's cell -> looks showing table again
         self.edge_watch: dict = {}                       # cells cut by the play-area edge -> {table looks, tile since}
+        self.past = PastRoi()                            # read_past_roi: cells beside the board beyond the play area
         self.drop_why: dict = {}                         # meeple key -> (why it was taken off, when)
         self.claims_unseen: set = set()                  # inferred claims that stand for a meeple we never saw
         self.unwatched: set = set()                      # tiles whose turn we did not watch: no inferred claims
@@ -292,13 +297,12 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def _motion(self, frame: np.ndarray) -> None:
         roi = self.cfg.roi or (0, 0, frame.shape[1], frame.shape[0])
         sub = frame[roi[1]:roi[3], roi[0]:roi[2]]
-        small = cv2.cvtColor(cv2.resize(sub, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-        small = cv2.GaussianBlur(small, (5, 5), 0)
+        small = grey_thumb(sub)
         if self.prev_small is None or self.prev_small.shape != small.shape:
             self.prev_small, self.motion, self.calm = small, 1.0, 0
             self.diffs = []
             return
-        diff = cv2.absdiff(small, self.prev_small) > 14
+        diff = changed_px(small, self.prev_small)
         self.prev_small = small
         self.diffs.append(diff)
         del self.diffs[:-self.cfg.calm_frames]

@@ -30,7 +30,7 @@ class MeepleMixin:
                 continue
             # a tile reaching out of the play area (or the picture) cannot be read: its
             # meeples are neither seen nor missing
-            crop = self.clf.crop(board, lat, *g) if g in occ and self._inside(lat, g) else None
+            crop = self.clf.crop(board, lat, *g) if g in occ and self._readable(lat, g) else None
             if crop is None:
                 hidden.add(g)
                 continue

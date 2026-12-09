@@ -187,16 +187,22 @@ def fit_lattice(frame_bgr: np.ndarray, roi: tuple[int, int, int, int] | None = N
     return Lattice(angle=float(best), pitch=p, ox=ox, oy=oy, M=M, size=(w, h), score=score)
 
 
+def tile_coloured(hsv: np.ndarray, is_table: np.ndarray) -> np.ndarray:
+    """Pixels (OpenCV HSV, with their 0/1 table_mask values) that look like a tile face.
+
+    Tile face = field green or city orange/brown; never table colour.  Pale pixels are
+    deliberately NOT counted: roads and walls are pale, but so are face-down tile backs.
+    """
+    hh, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    return (is_table == 0) & (hh > 5) & (hh < 60) & (s > 60) & (v > 70)
+
+
 def occupancy(lat: Lattice, frame_bgr: np.ndarray, roi: tuple[int, int, int, int] | None = None,
               min_fill: float = 0.5, is_table: np.ndarray | None = None) -> dict[tuple[int, int], float]:
     """Lattice cells that hold something tile-coloured -> fill fraction (0..1)."""
     if is_table is None:
         is_table, _ = table_mask(frame_bgr, roi)
-    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
-    hh, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    # tile face = field green or city orange/brown; never table colour.  Pale pixels are
-    # deliberately NOT counted: roads and walls are pale, but so are face-down tile backs.
-    tileish = ((1 - is_table) > 0) & (hh > 5) & (hh < 60) & (s > 60) & (v > 70)
+    tileish = tile_coloured(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV), is_table)
     m = tileish.astype(np.uint8)
     if roi is not None:
         keep = np.zeros_like(m)

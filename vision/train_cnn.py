@@ -76,9 +76,10 @@ def split_cells(data: dict, frac: float = 0.2, seed: int = 0) -> tuple[np.ndarra
 class Mix(Dataset):
     """Draws from (patches, labels, weights) sources with given shares; random turn + augmentation."""
 
-    def __init__(self, sources: list[tuple[np.ndarray, np.ndarray, np.ndarray, float]], n: int):
+    def __init__(self, sources: list[tuple[np.ndarray, np.ndarray, np.ndarray, float]], n: int, occ: int = 0):
         self.sources = sources
         self.n = n
+        self.occ = occ                     # realistic / shield-aimed meeple occluders (augment occ=1/2)
         self.p = np.array([s[3] for s in sources], np.float64)
         self.p /= self.p.sum()
         self.rng = None
@@ -93,8 +94,9 @@ class Mix(Dataset):
         patches, labels, w, _ = self.sources[int(rng.choice(len(self.sources), p=self.p))]
         j = int(rng.choice(len(labels), p=w))
         q = int(rng.integers(4))
-        img = augment(rot_image(patches[j], q), rng)
-        return torch.from_numpy(np.ascontiguousarray(img)), int(rot_label(int(labels[j]), q))
+        y = int(rot_label(int(labels[j]), q))
+        img = augment(rot_image(patches[j], q), rng, label=y, occ=self.occ)
+        return torch.from_numpy(np.ascontiguousarray(img)), y
 
 
 def device() -> torch.device:
@@ -122,7 +124,8 @@ def accuracy(pred: np.ndarray, label: np.ndarray) -> tuple[float, float]:
     return float((pred == label).mean()), float((SHAPE_OF[pred] == SHAPE_OF[label]).mean())
 
 
-def train_variant(name: str, sources, val_patch, val_label, epochs: int, per_epoch: int, seed: int, workers: int) -> dict:
+def train_variant(name: str, sources, val_patch, val_label, epochs: int, per_epoch: int, seed: int, workers: int,
+                  occ: int = 0) -> dict:
     torch.manual_seed(seed)
     torch.set_num_threads(6)
     dev = device()
@@ -130,7 +133,7 @@ def train_variant(name: str, sources, val_patch, val_label, epochs: int, per_epo
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=5e-4)
     steps = epochs * (per_epoch // 128)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps, pct_start=0.15)
-    dl = DataLoader(Mix(sources, per_epoch), batch_size=128, num_workers=workers, persistent_workers=workers > 0,
+    dl = DataLoader(Mix(sources, per_epoch, occ=occ), batch_size=128, num_workers=workers, persistent_workers=workers > 0,
                     drop_last=True)
     best = (-1.0, None, -1)
     curve = []
@@ -179,6 +182,8 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--variants", default="syn,real,syn_real")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--report", default="data/runs/cnn_train.json", help="training report (relative to the repo root)")
+    ap.add_argument("--no-ship", action="store_true", help="only write models/variants/<name>.pt; leave models/tile_cnn.* alone")
     a = ap.parse_args()
 
     A = load_game(a.train_game)
@@ -194,7 +199,11 @@ def main() -> None:
     w_syn = np.full(len(syn["label"]), 1.0 / len(syn["label"]))
     real_src = (A["patch"][tr], A["label"][tr], w_real, 1.0)
     syn_src = (syn["patch"], syn["label"], w_syn, 1.0)
-    recipes = {"syn": [syn_src], "real": [real_src], "syn_real": [syn_src, real_src]}
+    # variant -> (data sources, augment occ level), simplest first: a tie ships the earlier one
+    recipes = {"syn": ([syn_src], 0), "real": ([real_src], 0), "syn_real": ([syn_src, real_src], 0),
+               "syn_real_occ": ([syn_src, real_src], 1),     # syn_real + realistic / shield-aimed meeples
+               "syn_real_occ2": ([syn_src, real_src], 2)}    # ... + figures on the context strips too
+    report_path = ROOT / a.report
 
     MODELS.joinpath("variants").mkdir(parents=True, exist_ok=True)
     report = {"train_game": a.train_game, "split": {"val_cells": [list(c) for c in val_cells], "n_train_crops": int(len(tr)),
@@ -207,25 +216,29 @@ def main() -> None:
     print(f"template classifier on A-val: exact {tpl_ex:.3f} shape {tpl_sh:.3f}", flush=True)
     for name in a.variants.split(","):
         t0 = time.time()
-        res = train_variant(name, recipes[name], val_patch, val_label, a.epochs, a.per_epoch, a.seed, a.workers)
+        sources, occ = recipes[name]
+        res = train_variant(name, sources, val_patch, val_label, a.epochs, a.per_epoch, a.seed, a.workers, occ=occ)
         nll = predict_nll(res["net"], val_patch, torch.device("cpu"))
         fus = fusion_search(val_cost, nll, val_label)
         ex, sh = accuracy(nll.argmin(1), val_label)
         meta = {"variant": name, "width": 24, "input": "64x64 BGR uint8, tile + 5/32 tile context each side",
                 "classes": [f"{t}{r}" for t, r in CANDS], "fusion_weight": fus["weight"], "fusion_cap": FUSION_CAP,
-                "train_game": a.train_game, "best_epoch": res["best_epoch"]}
+                "train_game": a.train_game, "best_epoch": res["best_epoch"], "augment_occ": occ}
         torch.save({"state_dict": res["net"].state_dict(), "meta": meta}, MODELS / "variants" / f"{name}.pt")
         report["variants"][name] = {"curve": res["curve"], "best_epoch": res["best_epoch"], "val_exact": ex, "val_shape": sh,
                                     "fusion": fus, "train_s": time.time() - t0}
         print(f"== {name}: A-val CNN exact {ex:.3f} shape {sh:.3f}; fused (w={fus['weight']}) exact {fus['val_exact']:.3f} "
               f"shape {fus['val_shape']:.3f}", flush=True)
-        save_json(report, ROOT / "data" / "runs" / "cnn_train.json", indent=1)
+        save_json(report, report_path, indent=1)
     # ship the variant whose FUSED accuracy on A-val is best (ties: CNN-alone accuracy, then simpler data)
-    order = {"syn": 0, "real": 1, "syn_real": 2}
+    order = {n: i for i, n in enumerate(recipes)}
     best = max(report["variants"], key=lambda n: (report["variants"][n]["fusion"]["val_exact"],
                                                   report["variants"][n]["val_exact"], -order[n]))
+    if a.no_ship:
+        print("best on A-val:", best, "(not shipped: --no-ship)")
+        return
     report["shipped"] = best
-    save_json(report, ROOT / "data" / "runs" / "cnn_train.json", indent=1)
+    save_json(report, report_path, indent=1)
     shutil.copy(MODELS / "variants" / f"{best}.pt", MODELS / "tile_cnn.pt")
     blob = torch.load(MODELS / "tile_cnn.pt", weights_only=False)
     n_params = sum(int(v.numel()) for k, v in blob["state_dict"].items() if "running" not in k and "num_batches" not in k)

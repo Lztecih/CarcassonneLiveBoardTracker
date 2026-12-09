@@ -1,15 +1,85 @@
 """Finding the board and keeping it: the lattice, the table colour, the play-area edge, hands over the board."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import cv2
 import numpy as np
 
 from carcassonne.engine import Game
 
 from ..classify import CANDS, PAD, S
-from ..grid import Lattice, components, fit_lattice, occupancy
+from ..grid import Lattice, components, fit_lattice, occupancy, table_mask, tile_coloured
 from ..solve import solve_board
-from .common import D_CANDS, NEIGH
+from .common import D_CANDS, NEIGH, changed_share, grey_thumb
+
+# read_past_roi (BoardMixin._past_roi)
+CLOTH_SAMPLES = np.linspace(0.1, 0.9, 7)          # 7 x 7 points over a cell for the bare-cloth test
+CLOTH_SHARE = 0.9                                 # this share of them on table colour = bare cloth all over
+THUMB_RING = 0.15                                 # stillness is judged on the cell and a ring this wide (as _still)
+THUMB_MIN_PX = 8                                  # a sliver at the picture edge is too small to compare
+OPENED_SHARE = 0.4                                # thumbnail this much changed between two still looks: laid / moved
+FILL_SAMPLES = np.linspace(0.15, 0.85, 5)         # the middle of the cell, the box grid.occupancy fills
+FILL_SHARE = 0.5                                  # tile-coloured share for an occupied cell (grid.occupancy min_fill)
+
+
+@dataclass
+class PastRoi:
+    """What read_past_roi keeps about cells beside the board beyond the play area."""
+    readable: set = field(default_factory=set)        # cells readable on this look (reset every look)
+    ext: tuple | None = None                          # the play area grown by read_past_roi (camera px)
+    is_table: np.ndarray | None = None                # table mask over ext (the play-area one reports all outside as table)
+    cloth_seen: dict = field(default_factory=dict)    # cell -> last look showing it all bare cloth
+    prev: dict = field(default_factory=dict)          # cell -> its grey_thumb on the last look
+    still: dict = field(default_factory=dict)         # ... and on the last still look
+    opened: set = field(default_factory=set)          # cells seen to change between two still looks
+    logged: dict = field(default_factory=dict)        # cell -> (time, verdict) of its last past_roi timeline entry
+
+
+def cell_quad(lat: Lattice, g: tuple) -> np.ndarray:
+    """Camera pixels of the four corners of cell g."""
+    p = lat.pitch
+    x, y = lat.cell_xy(*g)
+    return lat.to_camera(np.array([[x, y], [x + p, y], [x + p, y + p], [x, y + p]]))
+
+
+def within(q: np.ndarray, box: tuple, e: float) -> bool:
+    """Do the points q lie inside box (x0, y0, x1, y1), give or take e pixels?"""
+    x0, y0, x1, y1 = box
+    return bool(q[:, 0].min() >= x0 - e and q[:, 1].min() >= y0 - e and q[:, 0].max() <= x1 + e and q[:, 1].max() <= y1 + e)
+
+
+def cell_points(lat: Lattice, g: tuple, u: np.ndarray) -> np.ndarray:
+    """Camera pixels (int, not clipped) of the grid u x u of points on cell g (u in tile widths)."""
+    p = lat.pitch
+    x, y = lat.cell_xy(*g)
+    return np.round(lat.to_camera(np.array([[x + a * p, y + b * p] for a in u for b in u]))).astype(int)
+
+
+def clipped(q: np.ndarray, shape: tuple) -> np.ndarray:
+    """Points q moved onto the nearest pixel of a picture of this shape."""
+    H, W = shape[:2]
+    q[:, 0] = np.clip(q[:, 0], 0, W - 1)
+    q[:, 1] = np.clip(q[:, 1], 0, H - 1)
+    return q
+
+
+def tile_fill(frame: np.ndarray, is_table: np.ndarray, lat: Lattice, g: tuple) -> float:
+    """Tile-coloured share of the middle of cell g (the rule of grid.occupancy, on samples)."""
+    q = clipped(cell_points(lat, g, FILL_SAMPLES), is_table.shape)
+    hsv = cv2.cvtColor(frame[q[:, 1], q[:, 0]][None], cv2.COLOR_BGR2HSV)[0]
+    return float(tile_coloured(hsv, is_table[q[:, 1], q[:, 0]]).mean())
+
+
+def ring_thumb(frame: np.ndarray, q: np.ndarray, p: float) -> np.ndarray | None:
+    """grey_thumb of the cell with corners q and a thin ring round it (None: too small)."""
+    H, W = frame.shape[:2]
+    r = THUMB_RING * p
+    xa, ya = int(max(q[:, 0].min() - r, 0)), int(max(q[:, 1].min() - r, 0))
+    xb, yb = int(min(q[:, 0].max() + r, W)), int(min(q[:, 1].max() + r, H))
+    if xb - xa < THUMB_MIN_PX or yb - ya < THUMB_MIN_PX:
+        return None
+    return grey_thumb(frame[ya:yb, xa:xb])
 
 
 class BoardMixin:
@@ -104,14 +174,97 @@ class BoardMixin:
 
     def _inside(self, lat: Lattice, g: tuple, tol: float = 0.04) -> bool:
         """Does cell g lie wholly inside the play area (and the picture)?"""
-        p = lat.pitch
-        x, y = lat.cell_xy(*g)
-        q = lat.to_camera(np.array([[x, y], [x + p, y], [x + p, y + p], [x, y + p]]))
         w, h = lat.size
         x0, y0, x1, y1 = self.cfg.roi or (0, 0, w, h)
-        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
-        e = tol * p
-        return bool(q[:, 0].min() >= x0 - e and q[:, 1].min() >= y0 - e and q[:, 0].max() <= x1 + e and q[:, 1].max() <= y1 + e)
+        return within(cell_quad(lat, g), (max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)), tol * lat.pitch)
+
+    def _readable(self, lat: Lattice, g: tuple) -> bool:
+        """Inside the play area, or (read_past_roi) a cell beyond it found readable on this look."""
+        return self._inside(lat, g) or g in self.past.readable
+
+    def _beyond(self, lat: Lattice, g: tuple) -> bool:
+        """A cell read beyond the play area on this look (read_past_roi).  Asked again of the
+        lattice in hand: the lattice is refit after _past_roi (_recalibrate), and a cell on
+        the border may then lie inside."""
+        return g in self.past.readable and not self._inside(lat, g)
+
+    def _det_box(self, lat: Lattice, g: tuple):
+        """Where the trained detector may look for the tile of cell g: the play area, or the
+        grown one for a cell read beyond it (read_past_roi)."""
+        return self.past.ext if self._beyond(lat, g) else self.cfg.roi
+
+    def _past_roi(self, frame: np.ndarray, lat: Lattice) -> dict:
+        """read_past_roi: cells beside the board that reach beyond the play area, but lie
+        wholly in the picture within cfg.read_past_roi tile widths of it.
+
+        Such a cell is readable on this look (-> past.readable) if it was once seen as bare
+        cloth all over, or seen to change between two still looks (so it is not under
+        broadcast graphics or a score board lying there for good), and has not changed since
+        the last look (nothing moving over it).  Returns those of them that hold something
+        tile-coloured (fill share, as grid.occupancy), to be added to the occupancy of this look.
+        """
+        cfg, game, past = self.cfg, self.game, self.past
+        past.readable = set()
+        if not cfg.read_past_roi or game is None or self.table_lab is None:
+            return {}
+        past.ext = self._grown_roi(lat)
+        cells = self._past_cells(lat, past.ext)
+        if not cells:
+            past.prev = {}
+            return {}
+        past.is_table = is_t = table_mask(frame, past.ext, colour=self.table_lab)[0]
+        out, prev = {}, {}
+        for c, q in cells:
+            pts = clipped(cell_points(lat, c, CLOTH_SAMPLES), is_t.shape)
+            if is_t[pts[:, 1], pts[:, 0]].mean() >= CLOTH_SHARE:
+                past.cloth_seen[c] = self.t                # bare cloth all over: no graphics, no board, no stack
+            small = ring_thumb(frame, q, lat.pitch)
+            if small is None:
+                continue
+            prev[c] = small
+            if not self._past_still(c, small) or (c not in game.board and c not in past.cloth_seen and c not in past.opened):
+                continue
+            past.readable.add(c)
+            fill = tile_fill(frame, is_t, lat, c)
+            if fill >= FILL_SHARE:
+                out[c] = fill
+        past.prev = prev
+        return out
+
+    def _grown_roi(self, lat: Lattice) -> tuple:
+        """The play area grown by cfg.read_past_roi tile widths, within the picture."""
+        w, h = lat.size
+        rx0, ry0, rx1, ry1 = self.cfg.roi or (0, 0, w, h)
+        m = self.cfg.read_past_roi * lat.pitch
+        return int(max(rx0 - m, 0)), int(max(ry0 - m, 0)), int(min(rx1 + m, w)), int(min(ry1 + m, h))
+
+    def _past_cells(self, lat: Lattice, ext: tuple) -> list:
+        """(cell, corner quad) of the known tiles and the empty cells next to the board (or to
+        a hidden move) that lie inside ext but not inside the play area."""
+        game = self.game
+        grown = set(game.board) | set(game.hidden)
+        cand = ({(g[0] + dx, g[1] + dy) for g in grown for dx, dy in NEIGH} - set(game.board)) | set(game.board)
+        cells = []
+        for c in cand:
+            q = cell_quad(lat, c)
+            if within(q, ext, 0.04 * lat.pitch) and not self._inside(lat, c):
+                cells.append((c, q))
+        return cells
+
+    def _past_still(self, c: tuple, small: np.ndarray) -> bool:
+        """Has cell c (its ring_thumb `small`) not changed since the last look?  On a still
+        look, also note whether it changed since the last still one (-> past.opened):
+        something was laid or moved there (H (-8,2): the score board lay over it until it
+        was pushed aside and the tile laid).  Graphics never change like that."""
+        past = self.past
+        before = past.prev.get(c)
+        still = before is not None and before.shape == small.shape and changed_share(small, before) <= self.cfg.cell_motion
+        if still:
+            last = past.still.get(c)
+            if last is not None and last.shape == small.shape and changed_share(small, last) > OPENED_SHARE:
+                past.opened.add(c)
+            past.still[c] = small
+        return still
 
     def _edge_sides(self, lat: Lattice, g: tuple) -> set:
         """Sides of the play area that cell g reaches over (empty if it is wholly inside)."""
@@ -284,16 +437,16 @@ class BoardMixin:
         """Share of the middle of cell g that shows bare table."""
         if self._is_table is None:
             return 0.0
-        p = lat.pitch
-        x, y = lat.cell_xy(*g)
-        u = np.linspace(0.2, 0.8, 5)
-        pts = np.array([[x + a * p, y + b * p] for a in u for b in u])
-        q = np.round(lat.to_camera(pts)).astype(int)
-        H, W = self._is_table.shape
+        # (a cell read beyond the play area: the mask that covers it - the play-area one
+        #  reports everything outside as table)
+        past = self.past
+        mask = past.is_table if g in past.readable and past.is_table is not None else self._is_table
+        q = cell_points(lat, g, np.linspace(0.2, 0.8, 5))
+        H, W = mask.shape
         ok = (q[:, 0] >= 0) & (q[:, 0] < W) & (q[:, 1] >= 0) & (q[:, 1] < H)
         if not ok.any():
             return 0.0
-        return float(self._is_table[q[ok, 1], q[ok, 0]].mean())
+        return float(mask[q[ok, 1], q[ok, 0]].mean())
 
     def _bootstrap(self, frame: np.ndarray) -> None:
         """Find the start tile (always a D) - or, when joining late, the whole board so far."""
@@ -614,6 +767,11 @@ class BoardMixin:
         x, y = lat.cell_xy(*cell)
         if not self._still(lat, cell):
             return True
+        if self._beyond(lat, cell):
+            # read beyond the play area (read_past_roi): its own look was checked still in
+            # _past_roi.  The arm mask cannot be used: the tile's part inside the play area
+            # touches its border and counts as an arm for static_reads looks (G (5,1): 30 s)
+            return False
         if self.intruders is None:
             return False
         m = grow * p

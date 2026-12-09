@@ -50,6 +50,8 @@ In `video` and `camera` modes the server also takes the tracker options of
   moves first is worked out from the first meeples placed.
 - `--roi` the play area in camera pixels (`x0,y0,x1,y1`). Keep score boards, tile stacks
   and boxes outside it.
+- `--read-past-roi N` also read tiles laid up to N tile widths beyond the play area (off by
+  default; 1 was tested, see "Tiles beyond the play area").
 - `--seats` which side of the picture each player sits on; used for the "hand came
   from" hint.
 
@@ -82,7 +84,7 @@ Laid out for a full-screen 16:9 display.
 - The start tile face up on the table before anything else; the tool anchors on it.
 - The board may be nudged, slid or even rebuilt somewhere else on the table during the
   game: the tool finds it again by the tiles themselves. Keep the whole board inside the
-  play area (`--roi`); tiles outside it are not read.
+  play area (`--roi`); tiles outside it are not read unless `--read-past-roi` is given.
 - For the "drawn tile" panel, lay the drawn tile face up on the table away from the
   board for a moment before placing it. A tile held in the hand cannot be read.
 
@@ -108,6 +110,37 @@ cloth, or three new tiles within three seconds) it waits instead of accepting.
 
 A tile laid where the camera cannot read it (under a broadcast graphic, at the edge of
 the picture) is counted as a turn with an unknown tile and filled in once it can be read.
+
+### Tiles beyond the play area (`--read-past-roi`)
+
+The play area keeps score boards, tile stacks and broadcast graphics out, but late in a game
+the board often grows past it. With `--read-past-roi 1` a cell up to one tile width beyond
+the play area is read too, under stricter conditions than a cell inside it:
+
+- it touches the board and lies wholly inside the picture;
+- it was seen as bare cloth all over at some point, or seen to change between two still
+  looks (graphics and a score board lying still never do);
+- nothing is moving over it on this look;
+- the best match is a tile that may lie there by the rules (edges, tiles left in the bag)
+  and costs at most 450. This is what kept the broadcast's "Results" box out: it reads as
+  a city tile that cannot lie there.
+
+Measured with `--clock placer --det gate,locate,snap`, before -> after switching it on:
+
+| Game | Tiles read (of 72) | Tiles read wrong | Whole moves, decoded (of 71) |
+|---|---|---|---|
+| G | 67 -> 70 | 0 -> 0 | 64 -> 66 |
+| H | 69 -> 70 | 0 -> 0 | 67 -> 68 |
+| I (held out, run once at the end) | 71 -> 72 | 0 -> 0 | 66 -> 67 |
+| B | 72 -> 72 | 0 -> 0 | no turn list |
+| D | 72 -> 72 | 0 -> 0 | no turn list |
+
+Limits: the two tiles still unread in each of G and H lie in the bottom row, cut by the
+edge of the picture or under the broadcast's name banner; a tile that is only partly
+visible is not read. On H one meeple (turn 54) is now read on the field instead of the
+road, and one that was wrong (turn 41) is right. The meeple on G's last tile, now read, is
+not found. The cost limit of 450 was set on G and H (correct reads cost 191-426 there,
+refused ones 566 and more; I's one read cost 402). Games A and C were not run.
 
 `vision.run_video --save DIR` rewrites `DIR/state.json` and a keyframe picture at every
 turn cut; `--resume DIR` starts from that game and re-finds and checks the board first.
@@ -283,6 +316,50 @@ without PyTorch.
 ```
 
 Results are in `data/runs/cnn_results.json`, figures in `docs/figures/`.
+
+### A meeple on the shield spot (variants `syn_real_occ`, `syn_real_occ2`, not shipped)
+
+On game B, 246 of the shipped model's 255 wrong crops are one tile: a city corner without a
+shield (N) with a blue meeple standing exactly where its twin (M) has the blue shield.
+`augment(..., occ=1 | 2)` replaces the old occluder with camera-like figures (standing
+tops and lying figures in the six player colours) and, for shield-twin classes, puts half
+of them on the shield spot; `occ=2` also puts figures on the strips that show the
+neighbouring tiles. The label never changes, so a fully hidden shield teaches the net to
+split its answer between the twins.
+
+```bash
+.venv/bin/python -u -m vision.train_cnn --train-game wc2026_final --variants syn_real_occ2 \
+    --no-ship --report data/runs/cnn_train_occ2.json
+.venv/bin/python -u -m vision.eval_games --variants syn_real,syn_real_occ2 --tag occ2
+```
+
+Wrong crops, template + CNN, on four games the classifier never trained on (7,460 /
+137,885 / 135,151 / 147,173 crops):
+
+| | B | G | H | I |
+|---|---|---|---|---|
+| shipped `syn_real`, weight 75 | 255 | 650 | 586 | 140 |
+| `syn_real_occ2`, weight 250 (chosen on game A) | 10 | 470 | 121 | 116 |
+| `syn_real_occ2`, weight 75 | 8 | 295 | 174 | 134 |
+
+The tile on game B goes from 90 to 336 of 336 crops right. Read this with care: game B's
+failure is what prompted the change, so B is no longer an unseen test for these variants;
+a look at one tile of G prompted `occ=2`; each variant was trained once.
+
+It is not shipped, because whole games do not get better with it (same runs as in "Tiles
+beyond the play area", flag on):
+
+| | B, tiles right of 72 | G, whole moves of 71 | H, whole moves of 71 |
+|---|---|---|---|
+| shipped `syn_real` | 72 | 66 | 68 |
+| `syn_real_occ2`, weight 250 | 69 | 66 | 68 |
+| `syn_real_occ2`, weight 75 | 71 | 65 (one tile wrong: M read as N) | 68 |
+
+The tracker read no tile wrong on these games before, so there was nothing for the new
+model to fix there, and two things got in its way: the tracker's cost thresholds are tuned
+for a fusion weight of 75 (at 250, game B is declared over before its last hidden tiles
+are filled in), and at 75 a shield that really is hidden under a meeple now leans towards
+"no shield". Using it needs thresholds that do not depend on the fusion weight.
 
 ## The trained tile detector (optional)
 
@@ -464,7 +541,7 @@ is tested only on the saved data (a unit test), not on a whole game.
 | `vision/classify.py`, `edges.py` | Which tile is in a cell: template match + edge reading + shield detector |
 | `vision/solve.py` | Rules as error correction (edges must match, bag counts) |
 | `vision/meeples.py`, `features.py` | Meeple detection and which feature a meeple claims |
-| `vision/dataset.py`, `augment.py`, `cnn_model.py`, `train_cnn.py`, `eval_cnn.py` | Harvest crops, train and evaluate the CNN |
+| `vision/dataset.py`, `augment.py`, `cnn_model.py`, `train_cnn.py`, `eval_cnn.py`, `eval_games.py` | Harvest crops, train and evaluate the CNN; `eval_games` scores variants crop by crop on other games |
 | `vision/det_*.py` | The trained per-tile detector: dataset, synthetic boards, model, training, grid mapping, evaluation, tracker API |
 | `vision/compare_run.py`, `compare_scores.py`, `compare_turns.py` | Score a tracked game against the real board, the broadcast's scores, and a turn-by-turn answer key |
 | `vision/compare_meeples.py`, `compare_pose.py` | Meeples at the end of a game, and standing / lying readings, against answers checked by eye |

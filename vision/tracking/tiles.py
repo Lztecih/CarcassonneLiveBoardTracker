@@ -13,6 +13,15 @@ from ..templates import TYPES, UNIQUE_ROTS, canon
 from .common import NEIGH
 
 
+def past_match_ok(c: np.ndarray, legal: np.ndarray, max_cost: float) -> bool:
+    """A cell read beyond the play area counts only if some tile may lie there (legal: by
+    the rules and the bag), the best such match costs at most max_cost, and the picture's
+    own best match is such a tile too (G: the "Results" graphic below the board reads as a
+    city tile C0, cost 265, that cannot lie there)."""
+    best = float(c[legal].min()) if legal.any() else float("inf")
+    return best <= max_cost and bool(legal[int(np.argmin(c))])
+
+
 class TileMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
 
@@ -68,6 +77,7 @@ class TileMixin:
         cfg = self.cfg
         self._is_table, self.table_lab = table_mask(frame, cfg.roi, colour=self.table_lab)
         self._frame = frame
+        self.past.readable = set()
         self._tick("table")
         x0, y0, x1, y1 = cfg.roi or (0, 0, frame.shape[1], frame.shape[0])
         if self._is_table[y0:y1:4, x0:x1:4].mean() < 0.2:
@@ -114,6 +124,8 @@ class TileMixin:
             self._small_refit(frame)                       # K1: small boards are re-read statelessly
         lat = self.lat = self._lattice(frame.shape)
         occ = occupancy(lat, frame, cfg.roi, is_table=self._is_table)
+        if cfg.read_past_roi:
+            occ.update(self._past_roi(frame, lat))         # cells beside the board reaching beyond the play area
         self._tick("occupancy")
         self.hands = self._find_intruders(frame, lat)
         self._occ = occ
@@ -192,7 +204,7 @@ class TileMixin:
             tent = game.last_cell if game.phase == "meeple" else None
             bare, settled = [], {}
             for g in list(game.board):
-                if g not in recent or self._blocked(lat, g, strict=True) or not self._inside(lat, g) \
+                if g not in recent or self._blocked(lat, g, strict=True) or not self._readable(lat, g) \
                         or self._table_share(lat, g) <= 0.8:
                     self.empty.pop(g, None)
                     continue
@@ -212,7 +224,7 @@ class TileMixin:
         # was never there (a phantom): withdrawn after 20 such looks.  Several at once is a
         # lattice that is off or a board being moved - then nothing is withdrawn.
         if game.phase != "over" and not self.move_reads:
-            showing = [g for g in game.board if g != (0, 0) and g not in self.empty and self._inside(lat, g)
+            showing = [g for g in game.board if g != (0, 0) and g not in self.empty and self._readable(lat, g)
                        and not self._blocked(lat, g, strict=True) and self._still(lat, g)
                        and self._table_share(lat, g) > 0.4]
             for g in list(self.phantom_n):
@@ -228,14 +240,14 @@ class TileMixin:
         # ---- new tiles: occupied cells next to the board that the engine does not know
         # (a cell reaching over the edge of the play area cannot be read: never a tile)
         fresh = [g for g in occ if g not in game.board and any((g[0] + dx, g[1] + dy) in game.board for dx, dy in NEIGH)
-                 and self._inside(lat, g)]
+                 and self._readable(lat, g)]
         # A tile laid against one that is still being confirmed (two placed in quick
         # succession) may start collecting evidence too, as long as that neighbour is
         # itself in plain view.  Arms cannot form such chains: they are cut out by
         # _blocked.  It is placed only once its neighbour is in the engine.
         grow_from = [g for g in fresh if g in self.pending and not self._blocked(lat, g, strict=True)]
         for _ in range(2):
-            more = [g for g in occ if g not in game.board and g not in fresh and self._inside(lat, g)
+            more = [g for g in occ if g not in game.board and g not in fresh and self._readable(lat, g)
                     and any((g[0] + dx, g[1] + dy) in grow_from for dx, dy in NEIGH)]
             if not more:
                 break
@@ -255,6 +267,9 @@ class TileMixin:
                 c, sh = self._snap(board, lat, g, c, sh)
             if float(c.min()) > cfg.not_tile_cost:         # a tile back, a stray object
                 self.pending.pop(g, None)
+                continue
+            if self._beyond(lat, g) and not self._past_ok(g, c):
+                self.pending.pop(g, None)                  # beyond the play area: legal and confident only
                 continue
             p = self.pending.setdefault(g, {"sum": np.zeros_like(c), "n": 0, "t": self.t})
             p["sum"] += c
@@ -295,7 +310,7 @@ class TileMixin:
             kept = []
             for g in ready:
                 cx, cy = self._cam_point(g)
-                hit = self._detector().tile_at(self._frame, cx, cy, tol=lat.pitch / 3.0, roi=cfg.roi)
+                hit = self._detector().tile_at(self._frame, cx, cy, tol=lat.pitch / 3.0, roi=self._det_box(lat, g))
                 if hit is None:
                     if self.gate_seen.get((g, "det"), -1e9) < self.t - 60.0:
                         self.gate_seen[(g, "det")] = self.t
@@ -351,6 +366,26 @@ class TileMixin:
             self._aside(frame, lat)
         self._tick("aside")
 
+    def _past_ok(self, g: tuple, c: np.ndarray) -> bool:
+        """May the tile read in cell g beyond the play area (read_past_roi) be taken?  See
+        past_match_ok; the verdict goes to the timeline."""
+        legal = legal_mask(g, self._fixed()) & (self._bag_left()[TYPE_OF] > 0)
+        good = past_match_ok(c, legal, self.cfg.past_roi_cost)
+        self._log_past(g, c, legal, good)
+        return good
+
+    def _log_past(self, g: tuple, c: np.ndarray, legal: np.ndarray, good: bool) -> None:
+        """A past_roi timeline entry: when the verdict for g changes, else every 10 s at most."""
+        last = self.past.logged.get(g)
+        if last is not None and last[0] >= self.t - 10.0 and last[1] == good:
+            return
+        self.past.logged[g] = (self.t, good)
+        best = float(c[legal].min()) if legal.any() else float("inf")
+        k = int(np.argmin(np.where(legal, c, np.inf))) if legal.any() else int(np.argmin(c))
+        self.timeline.append({"t": self.t, "ev": "past_roi", "x": g[0], "y": g[1], "cost": round(best, 1),
+                              "best": "%s%d" % CANDS[k], "raw": "%s%d" % CANDS[int(np.argmin(c))],
+                              "raw_cost": round(float(c.min()), 1), "ok": good})
+
     def _remember(self, g: tuple, lab: dict) -> None:
         self.info[g] = {"cand": int(lab["cand"]), "shift": np.asarray(lab["shift"], np.float64).copy(), "tpl": int(lab["tpl"])}
         self.cost[g] = np.asarray(lab["cost"], np.float32).copy()
@@ -401,7 +436,7 @@ class TileMixin:
         cx, cy = self._cam_point(g)
         key = (g, int(self.t))                             # at most one detector call per cell and second
         if self.snap_cache.get(g, (None,))[0] != key:
-            hit = self._detector().tile_at(self._frame, cx, cy, tol=0.5 * p, roi=self.cfg.roi)
+            hit = self._detector().tile_at(self._frame, cx, cy, tol=0.5 * p, roi=self._det_box(lat, g))
             self.snap_cache[g] = (key, hit)
         hit = self.snap_cache[g][1]
         if hit is None or hit["dist"] < 0.08 * p:
@@ -480,6 +515,11 @@ class TileMixin:
             return
         ta = self.table_any.get(g)
         flip = self.table_flip.get(g)
+        if self._beyond(self.lat, g):
+            # read beyond the play area: dated by the last look at the WHOLE cell showing bare
+            # cloth (the play-area sliver can be stale - G (5,1) dated 1332 s, laid 1796 s);
+            # never inserted back at that date, only flagged read late if it is old
+            ta, flip = self.past.cloth_seen.get(g), None
         late = ta is None or self.t - ta > self.cfg.hidden_secs + 5.0
         if ta is not None and late and flip and flip[1] and self._insert_tile_at(g, ta, t_, r_):
             # its cell was seen to flip from table to tile long before it could be read:

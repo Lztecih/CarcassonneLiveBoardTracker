@@ -43,6 +43,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
     cfg.clock = uses
     if getattr(a, "clock_roi", None):
         cfg.clock_roi = tuple(int(v) for v in a.clock_roi.split(","))
+    if getattr(a, "read_past_roi", None):
+        cfg.read_past_roi = float(a.read_past_roi)
     return cfg
 
 
@@ -62,6 +64,8 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--clock", default="", help="chess-clock uses to switch on: placer (two players, seats needed)")
     ap.add_argument("--clock-roi", default=None, help="search box for the chess clock in camera pixels: x0,y0,x1,y1")
     ap.add_argument("--resume", default=None, help="folder written by --save: start from that game, board to be re-found")
+    ap.add_argument("--read-past-roi", type=float, default=0.0,
+                    help="read tiles beside the board up to this many tile widths beyond --roi (0 = off; try 1)")
 
 
 def main() -> None:
