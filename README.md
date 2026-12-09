@@ -7,7 +7,7 @@ in the bag.
 
 ![The dashboard following a recorded game](guide/img/demo.gif)
 
-*A whole recorded game in 20 seconds. From the left: the camera, the board as the system
+*A recorded game from its first moves to its last, in 18 seconds. From the left: the camera, the board as the system
 read it, the move list, the tiles left in the bag, the scores. Player names are replaced
 by Lz1 and Lz2.*
 
@@ -121,4 +121,4 @@ Tests: `.venv/bin/python -m pytest tests -q` (246 tests).
 The pictures are frames of the broadcast of the 20th Carcassonne World Championship (2026)
 with the tracker's output drawn on them. Carcassonne and its tile artwork belong to Hans im
 Glück Verlag. They are shown here only to document the tracker, are not covered by this
-repository's MIT licence, and will be taken down on request.
+repository's licence (GPL v3, which covers the code), and will be taken down on request.
