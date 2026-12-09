@@ -20,16 +20,18 @@ answer keys made by hand:
 |---|---|---|---|---|
 | Tiles read, of 72 | 72 | 72 | 72 | 216 of 216 |
 | Tiles read wrong | 0 | 0 | 0 | 0 |
-| Whole moves right, of 71 | 66 | 68 | 67 | **201 of 213 (94 %)** |
+| Whole moves right, of 71 | 67 | 70 | 69 | **206 of 213 (97 %)** |
 
 A whole move counts only if the tile, its cell and rotation, the player and the meeple
-decision are all right. The player is right on all 213 moves. All 12 moves missed are
-meeple decisions, 10 of them about blue meeples (see [Limits](#limits)).
+decision are all right. The player is right on all 213 moves. All 7 moves missed are
+meeple decisions, 6 of them about blue meeples (see [Limits](#limits)).
 
 G and H were used to build the system. Game I was kept out of tuning and run once per
-change. Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4`, then
-`vision.decode_moves`. Every number, and what went wrong on the way, is in
-[guide/results.md](guide/results.md).
+change, with one exception: the last change (`--meeple-fixes`) repairs a fault that was
+tracked down on game I's turn 54, so that one move is not a held-out result.
+Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes`,
+then `vision.decode_moves`. Every number, and what went wrong on the way, is in
+[guide/results.md](guide/results.md) and [guide/usage.md](guide/usage.md).
 
 ## How it works
 
@@ -92,9 +94,10 @@ your own video, and the trained classifier and detector are skipped until you tr
   come from one broadcast with a blue cloth; on a second table (black cloth) only tile
   finding was tried.
 - A tile that is never wholly in the picture is read only with `--read-partial` (two each in
-  games G and H), and a meeple on its hidden part cannot be seen at all.
-- **Blue meeples are still a real problem.** Of the 12 wrong meeple decisions, 10 are blue,
-  and all 5 where a meeple was seen but put on the wrong feature are blue. Whether a blue
+  games G and H). A meeple on its visible part is found with `--meeple-fixes`; one on its
+  hidden part cannot be seen at all (a knight in game G, which costs two moves).
+- **Blue meeples are still a real problem.** Of the 7 wrong meeple decisions, 6 are blue,
+  and all 3 where a meeple was seen but put on the wrong feature are blue. Whether a blue
   figure stands or lies (lying = farmer) often cannot be told from above at about 60 px
   per tile: on games G and H the pose reader is unsure about 13 of 24 blue figures (2 of
   23 yellow ones) and then goes by where the figure stands. A CNN trained for it was
@@ -103,7 +106,7 @@ your own video, and the trained classifier and detector are skipped until you tr
   Better pictures of blue figures (closer, or higher resolution) are what is missing.
 - A meeple placed and taken back within a second or two can only be guessed.
 - Live scores are less sure than the move log: on these three games a player's final score
-  was off by 7 to 24 points.
+  was off by 0 to 14 points.
 
 ## More
 
@@ -115,7 +118,7 @@ your own video, and the trained classifier and detector are skipped until you tr
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (261 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (267 tests).
 
 ## Credits
 

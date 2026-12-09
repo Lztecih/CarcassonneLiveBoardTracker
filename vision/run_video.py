@@ -57,6 +57,13 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
                 error(msg)
             raise ValueError(msg)
         cfg.read_partial = float(a.read_partial)
+    if getattr(a, "meeple_fixes", False):
+        if not cfg.read_partial:
+            msg = "--meeple-fixes needs --read-partial"     # it judges a tile by the part the picture shows
+            if error:
+                error(msg)
+            raise ValueError(msg)
+        cfg.meeple_fixes = True
     return cfg
 
 
@@ -84,6 +91,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--read-partial", type=float, default=0.0,
                     help="with --read-past-roi: read a tile there that is only partly shown (picture edge, graphics) "
                          "from its visible part if at least this share shows (0 = off; try 0.4)")
+    ap.add_argument("--meeple-fixes", action="store_true",
+                    help="with --read-partial: look for meeples on the visible part of partly shown tiles, "
+                         "against the current label's art, and take in the shaded parts of yellow figures")
 
 
 def main() -> None:

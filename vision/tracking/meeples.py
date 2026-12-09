@@ -12,6 +12,16 @@ from ..grid import Lattice
 from ..templates import TILES
 
 
+def unlike_art(res: np.ndarray, seen: np.ndarray | None, share: float) -> bool:
+    """Does a tile disagree STRONGLY (residual > 30) with its art over more than `share` of its
+    face - an arm over it?  Given seen (meeple_fixes: a tile only partly in the picture), over
+    the part the picture shows: what lies under a graphic or off the picture is not an arm."""
+    strong = res > 30
+    if seen is None:
+        return bool(strong.mean() > share)
+    return bool(strong[seen].mean() > share) if seen.any() else True
+
+
 class MeepleMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
 
@@ -25,6 +35,7 @@ class MeepleMixin:
         self._recent_set = self._recent()               # tiles of the last few turns: a meeple there is expected
         px = lat.pitch / S
         cells, differs, hidden = {}, {}, set()
+        unlike = {}                                        # set aside only for looking unlike their art (logging)
         for g, inf in self.info.items():
             if g not in game.board:
                 continue
@@ -34,16 +45,23 @@ class MeepleMixin:
             if crop is None:
                 hidden.add(g)
                 continue
-            sh = np.clip(np.round(inf["shift"]), -PAD, PAD).astype(int)
-            res = self.clf.residual(crop, inf["cand"], sh, tpl=inf["tpl"])
+            part = cfg.meeple_fixes and g in self.past.partial
+            sh, tpl = self._tile_fit(crop, inf, fresh=cfg.meeple_fixes and not part)
+            res = self.clf.residual(crop, inf["cand"], sh, tpl=tpl)
             d = res > 20
+            seen = self._seen_part(lat, g, sh) if part else None
             # a tile under a hand disagrees STRONGLY with its artwork over a large part of
             # its face; print-vs-camera differences are mild, a meeple is small
-            if self._blocked(lat, g, grow=0.3) or (res > 30).mean() > cfg.occluded_fraction:
+            if self._blocked(lat, g, grow=0.3):
                 hidden.add(g)                              # arm over the tile: no evidence either way
                 continue
+            if unlike_art(res, seen, cfg.occluded_fraction):
+                hidden.add(g)
+                unlike[g] = ((float(sh[0]) * px, float(sh[1]) * px), d)
+                continue
             cells[g] = (float(sh[0]) * px, float(sh[1]) * px)
-            differs[g] = d
+            # (meeple_fixes) what the picture does not show of a tile cannot be a meeple
+            differs[g] = d if seen is None else d & seen
         self.det.table_lab = self.table_lab
         have_now = {(mp["x"], mp["y"], mp["player"]) for mp in game.meeples}
         found = self.det.detect(board, lat, cells, differs)
@@ -56,6 +74,7 @@ class MeepleMixin:
         for m in found:
             if (m.cell[0], m.cell[1], m.colour) in have_now:
                 self.m_areas.setdefault(m.colour, []).append(round(float(m.area), 4))
+        self._log_unseen(board, lat, unlike)
         if self.game.final is not None:
             # Game scored, provisionally.  Meeples it held reappearing where they stood
             # means play goes on (they were only hidden): withdraw the final.
@@ -110,6 +129,7 @@ class MeepleMixin:
                 if (key[0], key[1]) == self.game.last_cell or (key[0], key[1]) in self._recent_set \
                         or key in self.m_born or q["miss"] > max(6, 2 * q["n"]):
                     del self.m_pending[key]
+                    self._note_drop(key, "not seen again")
         # Meeples the engine believes in but the camera no longer shows.  Almost always
         # that means its feature was just completed and the player took it back - often
         # before we have even confirmed the tile that completed it.  So a vanished
@@ -178,6 +198,42 @@ class MeepleMixin:
             owners = {mp["player"] for mp in self.game.meeples} | {r[1][2] for r in self.recent_gone}
             if any(ftype.get(k) == "field" for k in out) and len({k[2] for k in out}) >= min(2, len(owners)):
                 self._game_over("meeples cleared")
+
+    def _tile_fit(self, crop: np.ndarray, inf: dict, fresh: bool) -> tuple[np.ndarray, int]:
+        """Shift (template px) and template of a known tile, to compare its crop with its art.
+        Stored: the shift and template remembered for it (kept up by _recalibrate for a sample of
+        tiles only; the template is not changed when the tile is relabelled).  Fresh
+        (meeple_fixes): measured now, among the templates of its current label."""
+        if not fresh:
+            return np.clip(np.round(inf["shift"]), -PAD, PAD).astype(int), inf["tpl"]
+        dx, dy, _, tpl = self.clf.align(crop, inf["cand"])
+        return np.array([dx, dy]), tpl
+
+    def _seen_part(self, lat: Lattice, g: tuple, sh: np.ndarray) -> np.ndarray:
+        """SxS: the pixels of tile g (its art window at shift sh) that the picture shows on this
+        look (read_partial's visible mask: not off the picture, not under a graphic)."""
+        w = self.clf.crop_weights(self.past.vis, lat, *g)
+        return w[PAD + sh[1]:PAD + sh[1] + S, PAD + sh[0]:PAD + sh[0] + S] > 0.5
+
+    def _log_unseen(self, board: np.ndarray, lat: Lattice, unlike: dict) -> None:
+        """Logging only: figures on tiles set aside on this look because the tile looks unlike
+        its art over much of its face (taken for an arm over it) are otherwise dropped without
+        a trace.  The detector is run on those tiles alone, its blobs only noted."""
+        if not unlike:
+            return
+        near = self.det.near                               # keep the statistics of the real pass
+        blobs = self.det.detect(board, lat, {g: o for g, (o, _) in unlike.items()},
+                                {g: d for g, (_, d) in unlike.items()})
+        self.det.near = near
+        for m in blobs:
+            self._note_drop((m.cell[0], m.cell[1], m.colour), "tile unlike its art")
+
+    def _note_drop(self, key: tuple, why: str) -> None:
+        """A candidate meeple let go without being placed: say so, once per cell, colour and reason."""
+        if (key, why) in self.m_dropped:
+            return
+        self.m_dropped.add((key, why))
+        self.timeline.append({"t": self.t, "ev": "meeple_drop", "x": key[0], "y": key[1], "player": key[2], "why": why})
 
     def _established(self, key: tuple) -> bool:
         """Seen steadily for a while (not merely stored), and its turn is over."""
@@ -286,6 +342,7 @@ class MeepleMixin:
         tile = game.board[(x, y)]
         u, v = float(np.median(q["u"])), float(np.median(q["v"]))
         if self._same_meeple(key, u, v) is not None:
+            self._note_drop(key, "a neighbour's meeple")
             return                                         # already in the game on the neighbouring tile
         lying_votes = float(np.mean(q["lying"]))
         # pose from the silhouette, pooled over the looks so far (refined later, see _refine_meeple)
@@ -349,6 +406,7 @@ class MeepleMixin:
             young = [k for k in mine_ if k in self.m_missing and not self._established(k)]
             pick = absent or young
             if not pick:
+                self._note_drop(key, "eighth meeple")
                 return                                     # all believed in: disbelieve the new sighting
             old_key = max(pick, key=lambda k: self.m_stats.get(k, {}).get("absent", 0))
             self._drop_meeple(old_key, "eighth")

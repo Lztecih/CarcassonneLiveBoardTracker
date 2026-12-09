@@ -45,6 +45,42 @@ DEFAULT_LAB = {
 # pixels that match the tile print (0.05 % / 0.02 % at 14), which the `differs` gate drops.
 TOLERANCE = {"yellow": 10.0, "blue": 20.0, "red": 18.0, "green": 12.0, "black": 14.0, "pink": 16.0}
 W_L = 0.12
+# Shaded yellow (MeepleDetector._shaded, with meeple_fixes).  The washed-out face of a yellow figure lit
+# from the side (G (5,1), 1800-1865 s) measures hue 32-38, S 125-165, L 200-240; grass round
+# figures (crops of games a-h, ring 2-5 px out from the strict blob) has hue median 34-36 but
+# is darker: the pale test below passes 0.0-0.6 % of those ring pixels.  Only pale pixels
+# within SHADE_GROW of the strict core are taken in.
+SHADE_HUE = (25.0, 38.0)
+SHADE_S = 100.0
+SHADE_L = 200.0
+SHADE_GROW = 0.07                                  # tile widths (4 px at 60 px a tile)
+SHADE_MIN_CORE = 0.015                             # strict-yellow pixels the grown blob must hold (tile areas)
+SHADE_MIN_AREA = 0.05                              # the grown blob: yellow's usual minimum
+
+
+def paste(dst: np.ndarray, src: np.ndarray, a: int, b: int) -> None:
+    """dst[b:, a:] = src, for the part of src that falls inside dst."""
+    h, w = src.shape[:2]
+    xa, ya, xb, yb = max(a, 0), max(b, 0), min(a + w, dst.shape[1]), min(b + h, dst.shape[0])
+    if xa < xb and ya < yb:
+        dst[ya:yb, xa:xb] = src[ya - b:yb - b, xa - a:xb - a]
+
+
+def _clean(mask: np.ndarray, gate: np.ndarray | None) -> np.ndarray:
+    """A colour mask gated by `differs` (None: no gate), opened and closed (specks, pinholes)."""
+    if gate is not None:
+        mask = mask & gate
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+
+
+def shaded_mask(strict: np.ndarray, hsv: np.ndarray, L: np.ndarray, pitch: float) -> np.ndarray:
+    """The strict yellow mask plus the pale (washed-out) yellow pixels within SHADE_GROW of it."""
+    h, s_ = hsv[..., 0], hsv[..., 1]
+    pale = (h > SHADE_HUE[0]) & (h < SHADE_HUE[1]) & (s_ > SHADE_S) & (L > SHADE_L)
+    r = max(1, int(round(SHADE_GROW * pitch)))
+    near = cv2.dilate(strict, np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
+    return strict | (pale & near).astype(np.uint8)
 
 
 @dataclass
@@ -97,8 +133,9 @@ def _best_iou(mask: np.ndarray, poly: np.ndarray, angles: np.ndarray) -> float:
 
 
 class MeepleDetector:
-    def __init__(self, colours: list[str], lab: dict[str, tuple] | None = None):
+    def __init__(self, colours: list[str], lab: dict[str, tuple] | None = None, meeple_fixes: bool = False):
         self.colours = list(colours)
+        self.meeple_fixes = meeple_fixes                  # tracker option: shaded yellow (_shaded), edge-cut gate
         self.lab = {c: np.array((lab or {}).get(c, DEFAULT_LAB[c]), np.float32) for c in self.colours}
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
@@ -216,10 +253,13 @@ class MeepleDetector:
                 cx, cy = lat.cell_xy(i, j)
                 a, b = int(round(cx + dx - x0)), int(round(cy + dy - y0))
                 side = int(round(p))
-                if a < 0 or b < 0 or a + side > gate.shape[1] or b + side > gate.shape[0]:
+                inside = a >= 0 and b >= 0 and a + side <= gate.shape[1] and b + side <= gate.shape[0]
+                if not inside and not self.meeple_fixes:
                     continue
-                big = cv2.resize(d.astype(np.uint8), (side, side), interpolation=cv2.INTER_NEAREST)
-                gate[b:b + side, a:a + side] = cv2.dilate(big, np.ones((3, 3), np.uint8))
+                big = cv2.dilate(cv2.resize(d.astype(np.uint8), (side, side), interpolation=cv2.INTER_NEAREST),
+                                 np.ones((3, 3), np.uint8))
+                # (meeple_fixes) a tile cut by the edge of the picture is gated on the part that shows
+                paste(gate, big, a, b)
 
         # only pixels on (slightly grown) tile cells can be meeples - keeps table cloth,
         # score markers and sleeves out
@@ -237,13 +277,12 @@ class MeepleDetector:
         out: list[Meeple] = []
         self.near = []
         tile_area = p * p
+        frame = (lat, cells, x0, y0, keep_all, on_board)
         for colour in self.colours:
-            mask = self._mask(lab, colour, hsv) & on_board
-            if gate is not None:
-                mask &= gate
-            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            raw = self._mask(lab, colour, hsv) & on_board
+            mask = _clean(raw, gate)
             n, lbl, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=8)
+            kept = len(out)
             for k in range(1, n):
                 area = st[k, cv2.CC_STAT_AREA] / tile_area
                 if 0.02 <= area < 0.035:                  # statistics only: how many blobs a lower minimum would admit
@@ -256,39 +295,79 @@ class MeepleDetector:
                     continue
                 if colour == "yellow" and area < 0.05:    # the yellow mask is generous; small blobs are print
                     continue
-                bx, by, bw, bh = (st[k, c] for c in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
-                # thinnest side: every key meeple of G and H (645 looks, both colours) measures
-                # >= 0.196 of a tile; the cloth gap under a tile laid slightly apart (H 1753 s,
-                # (-6,0): a 28 x 8 px strip, 0.13 of a tile, area 0.037) passes the blue colour
-                # test since its tolerance is 20, so the line sits between the two at 0.16 (was 0.12)
-                if max(bw, bh) > 0.62 * p or min(bw, bh) < 0.16 * p:
-                    continue
-                pts = cv2.findNonZero((lbl[by:by + bh, bx:bx + bw] == k).astype(np.uint8))
-                (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
-                long_, short = max(rw, rh, 1.0), max(min(rw, rh), 1.0)
-                aspect = long_ / short
-                extent = st[k, cv2.CC_STAT_AREA] / (long_ * short)
-                # standing = an elongated bar (the meeple's top); lying = the whole figure,
-                # about as wide as it is tall
-                lying = bool(aspect < 1.4)
-                cx, cy = cen[k][0] + x0, cen[k][1] + y0
-                cell = self._owner(cx, cy, lat, cells)
-                if cell is None:
-                    continue
-                dx, dy = cells[cell]
-                tx, ty = lat.cell_xy(*cell)
-                u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
-                v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
-                ys, xs = np.nonzero(lbl[by:by + bh, bx:bx + bw] == k)
-                pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
-                mg = int(0.12 * p)
-                pa, pb = max(bx - mg, 0), max(by - mg, 0)
-                pc, pd = min(bx + bw + mg, lab.shape[1]), min(by + bh + mg, lab.shape[0])
-                out.append(Meeple(cell, colour, u, v, lying, float(area), (bx + x0, by + y0, bw, bh), pts_uv,
-                                  (pa + x0, pb + y0, pc + x0, pd + y0), keep_all[pb:pd, pa:pc].copy(),
-                                  on_board[pb:pd, pa:pc].astype(bool)))
-                out[-1].aspect, out[-1].extent = float(aspect), float(extent)      # debugging aids
-                out[-1].centre = (float(cx), float(cy))                            # blob centroid, board frame
+                m = self._figure(lbl, st, cen, k, colour, area, frame)
+                if m is not None:
+                    out.append(m)
+            if colour == "yellow" and self.meeple_fixes:
+                out += self._shaded(raw, hsv, lab[..., 0], gate, mask, out[kept:], frame)
+        return out
+
+    def _figure(self, lbl: np.ndarray, st: np.ndarray, cen: np.ndarray, k: int, colour: str, area: float,
+                frame: tuple) -> Meeple | None:
+        """Component k of a colour mask (board frame, offset x0, y0) as a meeple on its tile,
+        or None if it is not shaped like one or lies on no tile looked at."""
+        lat, cells, x0, y0, keep_all, on_board = frame
+        p = lat.pitch
+        bx, by, bw, bh = (st[k, c] for c in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+        # thinnest side: every key meeple of G and H (645 looks, both colours) measures
+        # >= 0.196 of a tile; the cloth gap under a tile laid slightly apart (H 1753 s,
+        # (-6,0): a 28 x 8 px strip, 0.13 of a tile, area 0.037) passes the blue colour
+        # test since its tolerance is 20, so the line sits between the two at 0.16 (was 0.12)
+        if max(bw, bh) > 0.62 * p or min(bw, bh) < 0.16 * p:
+            return None
+        pts = cv2.findNonZero((lbl[by:by + bh, bx:bx + bw] == k).astype(np.uint8))
+        (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
+        long_, short = max(rw, rh, 1.0), max(min(rw, rh), 1.0)
+        aspect = long_ / short
+        extent = st[k, cv2.CC_STAT_AREA] / (long_ * short)
+        # standing = an elongated bar (the meeple's top); lying = the whole figure,
+        # about as wide as it is tall
+        lying = bool(aspect < 1.4)
+        cx, cy = cen[k][0] + x0, cen[k][1] + y0
+        cell = self._owner(cx, cy, lat, cells)
+        if cell is None:
+            return None
+        dx, dy = cells[cell]
+        tx, ty = lat.cell_xy(*cell)
+        u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
+        v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
+        ys, xs = np.nonzero(lbl[by:by + bh, bx:bx + bw] == k)
+        pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
+        mg = int(0.12 * p)
+        pa, pb = max(bx - mg, 0), max(by - mg, 0)
+        pc, pd = min(bx + bw + mg, lbl.shape[1]), min(by + bh + mg, lbl.shape[0])
+        m = Meeple(cell, colour, u, v, lying, float(area), (bx + x0, by + y0, bw, bh), pts_uv,
+                   (pa + x0, pb + y0, pc + x0, pd + y0), keep_all[pb:pd, pa:pc].copy(),
+                   on_board[pb:pd, pa:pc].astype(bool))
+        m.aspect, m.extent = float(aspect), float(extent)          # debugging aids
+        m.centre = (float(cx), float(cy))                          # blob centroid, board frame
+        return m
+
+    def _shaded(self, raw: np.ndarray, hsv: np.ndarray, L: np.ndarray, gate: np.ndarray | None,
+                strict: np.ndarray, found: list, frame: tuple) -> list:
+        """Second chance for yellow (meeple_fixes): a figure lit from one side shows one face
+        washed out (pale) and the other in shadow, so the strict test keeps only a strip of it,
+        too small to pass (G (5,1), 1800-1865 s: 0.020-0.049 of a tile).  Pale yellow next to a
+        core of proper yellow is taken in (shaded_mask), and the grown blob judged as usual."""
+        lat, cells, x0, y0, keep_all, on_board = frame
+        p = lat.pitch
+        tile_area = p * p
+        grown = _clean(shaded_mask(raw, hsv, L, p) & on_board, gate)
+        n, lbl, st, cen = cv2.connectedComponentsWithStats(grown, connectivity=8)
+        done = np.zeros(lbl.shape, bool)                    # figures the strict test found already
+        for m in found:
+            bx, by, bw, bh = m.box
+            done[by - y0:by - y0 + bh, bx - x0:bx - x0 + bw] = True
+        out = []
+        for k in range(1, n):
+            comp = lbl == k
+            area = st[k, cv2.CC_STAT_AREA] / tile_area
+            core = np.count_nonzero(strict[comp]) / tile_area
+            if not (SHADE_MIN_AREA <= area <= 0.30 and core >= SHADE_MIN_CORE) or (done & comp & (strict > 0)).any():
+                continue
+            m = self._figure(lbl, st, cen, k, "yellow", area, frame)
+            if m is not None:
+                out.append(m)
         return out
 
     @staticmethod

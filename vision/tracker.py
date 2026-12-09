@@ -104,6 +104,8 @@ class TrackerConfig:
                                                          # of the picture, partly under a graphic that never changes) is read
                                                          # from its visible part if at least this share of it shows; 0 = off
     partial_margin: float = 60.0                         # ... only if the best legal tile beats the second-best legal one by this
+    meeple_fixes: bool = False                           # with read_partial: meeples on partly shown and relabelled tiles,
+                                                         # and shaded yellow figures (see tracking/meeples.py, meeples.py)
     final_after: float = 15.0                            # calm seconds after the 72nd tile before final scoring
     assume_instant_claims: bool = True                   # a feature completed unclaimed is taken to be claimed and scored
                                                          # on the spot by the player who completed it (never seen on camera)
@@ -140,7 +142,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def __init__(self, cfg: TrackerConfig):
         self.cfg = cfg
         self.clf = TileClassifier(cfg.editions, cnn=cfg.cnn)
-        self.det = MeepleDetector(cfg.players)
+        self.det = MeepleDetector(cfg.players, meeple_fixes=cfg.meeple_fixes)
         self.game: Game | None = None
         # lattice: pinned to the start tile
         self.pitch = 0.0
@@ -236,6 +238,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.filled: set = set()                         # hidden moves whose tile was read later
         self.verifies: list = []                         # board moved: what the check of the saved layout found
         self.m_ignored: dict = {}                        # pieces sighted off their move (see _place_meeple) -> why
+        self.m_dropped: set = set()                      # ((x, y, colour), why) of candidates let go (see _note_drop)
         self.m_ghost: dict = {}                          # stats of a meeple dropped as "young": it may come back
         self.cleanup = False                             # the table is being cleared: nothing new is played
         self.edge_sides: set = set()                     # sides of the play area the board runs into
