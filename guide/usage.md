@@ -14,6 +14,9 @@ In `video` and `camera` modes the server also takes the tracker options of
   and boxes outside it.
 - `--read-past-roi N` also read tiles laid up to N tile widths beyond the play area (off by
   default; 1 was tested, see "Tiles beyond the play area").
+- `--read-partial SHARE` with `--read-past-roi`: also read a tile there that is only partly
+  shown (cut by the picture edge or a broadcast graphic) from its visible part, if at least
+  SHARE of it shows (off by default; 0.4 was tested, see "Partly visible tiles").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -105,10 +108,51 @@ Measured with `--clock placer --det gate,locate,snap`, before -> after switching
 
 Limits: the two tiles still unread in each of G and H lie in the bottom row, cut by the
 edge of the picture or under the broadcast's name banner; a tile that is only partly
-visible is not read. On H one meeple (turn 54) is now read on the field instead of the
+visible is not read without `--read-partial` (below). On H one meeple (turn 54) is now read on the field instead of the
 road, and one that was wrong (turn 41) is right. The meeple on G's last tile, now read, is
 not found. The cost limit of 450 was set on G and H (correct reads cost 191-426 there,
 refused ones 566 and more; I's one read cost 402). Games A and C were not run.
+
+### Partly visible tiles (`--read-partial`, with `--read-past-roi`)
+
+A cell beyond the play area that the picture shows only in part, cut by the edge of the
+picture or partly under a broadcast graphic, is read from its visible part:
+
+- **Hidden pixels** are those outside the picture, and those that have never changed since
+  the first look and are not cloth-coloured now. A graphic laid over the video never
+  changes; the cloth under a tile laid since did. Nothing is set per broadcast.
+- The cell must show at least SHARE of itself (0.4 was used) and may reach one tile width
+  further than `--read-past-roi`, since its hidden part lies out of the picture.
+- It is matched against the templates over its visible pixels only
+  (`TileClassifier.masked_costs`). The edge reader, the shield detector, the CNN and the
+  detector gate look at the whole crop, so they are left out for such a cell.
+- It is taken only if, on top of the rules of the section above, the best tile the rules
+  allow beats the second-best one by at least 60 (`partial_margin`). Otherwise the cell
+  stays unread.
+- A tile read in part a moment after its cell was last seen bare goes into the move list at
+  that moment, ahead of a tile read elsewhere in between.
+
+Measured with `--clock placer --det gate,locate,snap --read-past-roi 1`, before -> after
+adding `--read-partial 0.4`:
+
+| Game | Tiles read (of 72) | Tiles read wrong | Whole moves, decoded (of 71) |
+|---|---|---|---|
+| G | 70 -> 72 | 0 -> 0 | 66 -> 66 |
+| H | 70 -> 72 | 0 -> 0 | 68 -> 68 |
+| I | 72 -> 72 | 0 -> 0 | 67 -> 67 |
+| B | 72 -> 72 | 0 -> 0 | no turn list |
+| D | 72 -> 72 | 0 -> 0 | no turn list |
+
+The four tiles gained (G turns 64 and 66, H turns 53 and 70) show 51 to 70 % of themselves.
+Whole moves do not go up, because three of those moves are still wrong on the meeple: on G
+turn 64 the figure lies below the edge of the picture, on H turn 70 half of it is under the
+name banner, and on G turn 66 a blue meeple is reported on the part under a graphic where
+there is none.
+
+Limits: the share of 0.4 and the margin of 60 were set on G and H, and no other game has a
+partly visible tile to test them on (I has none), so these are not held-out numbers. On B
+the run changes in other ways too (the board is lost 4 times instead of 62); the final
+board is right either way and the cause was not looked into.
 
 `vision.run_video --save DIR` rewrites `DIR/state.json` and a keyframe picture at every
 turn cut; `--resume DIR` starts from that game and re-finds and checks the board first.

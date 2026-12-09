@@ -21,6 +21,16 @@ THUMB_MIN_PX = 8                                  # a sliver at the picture edge
 OPENED_SHARE = 0.4                                # thumbnail this much changed between two still looks: laid / moved
 FILL_SAMPLES = np.linspace(0.15, 0.85, 5)         # the middle of the cell, the box grid.occupancy fills
 FILL_SHARE = 0.5                                  # tile-coloured share for an occupied cell (grid.occupancy min_fill)
+# read_partial (BoardMixin._past_roi): a cell beyond the play area read from its visible part
+STATIC_RANGE = 10                                 # grey levels: a pixel that never left this range since the first
+                                                  # look never changed - a broadcast graphic (or untouched cloth); it
+                                                  # cannot show a tile laid since (graphics: range 0-3)
+HIDDEN_GROW = 2                                   # px: hidden pixels grown by this, for the soft edge of a graphic
+VIS_SAMPLES = np.linspace(0.05, 0.95, 10)         # 10 x 10 points over a cell for its visible share
+WHOLE_SHARE = 0.97                                # visible share from which a cell counts as wholly visible
+PARTIAL_REACH = 1.0                               # a partly visible cell may reach this many tile widths further
+                                                  # than read_past_roi (its hidden part lies out of the picture)
+PARTIAL_RINGS = 2                                 # cells this many steps from the board are watched for bare cloth
 
 
 @dataclass
@@ -34,6 +44,12 @@ class PastRoi:
     still: dict = field(default_factory=dict)         # ... and on the last still look
     opened: set = field(default_factory=set)          # cells seen to change between two still looks
     logged: dict = field(default_factory=dict)        # cell -> (time, verdict) of its last past_roi timeline entry
+    # read_partial
+    lo: np.ndarray | None = None                      # per camera pixel: lowest grey value on any look so far
+    hi: np.ndarray | None = None                      # ... and highest
+    vis: np.ndarray | None = None                     # camera mask, this look: 1 = pixel has changed (shows the table side)
+    partial: dict = field(default_factory=dict)       # cell -> visible share, cells read from their visible part on this look
+    part_read: set = field(default_factory=set)       # cells whose tile was placed from a partial read
 
 
 def cell_quad(lat: Lattice, g: tuple) -> np.ndarray:
@@ -64,9 +80,46 @@ def clipped(q: np.ndarray, shape: tuple) -> np.ndarray:
     return q
 
 
-def tile_fill(frame: np.ndarray, is_table: np.ndarray, lat: Lattice, g: tuple) -> float:
-    """Tile-coloured share of the middle of cell g (the rule of grid.occupancy, on samples)."""
-    q = clipped(cell_points(lat, g, FILL_SAMPLES), is_table.shape)
+def seen_points(lat: Lattice, g: tuple, u: np.ndarray, shape: tuple, vis: np.ndarray | None = None) -> np.ndarray:
+    """The grid u x u of points on cell g to judge it by.  Without a visible mask: all of
+    them, moved onto the picture (clipped).  With one (read_partial): only those inside the
+    picture where vis is set - the hidden part says nothing about the cell."""
+    q = cell_points(lat, g, u)
+    if vis is None:
+        return clipped(q, shape)
+    H, W = shape[:2]
+    q = q[(q[:, 0] >= 0) & (q[:, 0] < W) & (q[:, 1] >= 0) & (q[:, 1] < H)]
+    return q[vis[q[:, 1], q[:, 0]] > 0]
+
+
+def visible_share(vis: np.ndarray, lat: Lattice, g: tuple) -> float:
+    """Share of cell g that the picture shows: inside it and not under a static graphic."""
+    return len(seen_points(lat, g, VIS_SAMPLES, vis.shape, vis)) / VIS_SAMPLES.size ** 2
+
+
+def changed_mask(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """1 where a pixel's grey value has moved by STATIC_RANGE or more since the first look;
+    the never-changed rest (graphics) grown by HIDDEN_GROW px, so their soft edges are out."""
+    moved = ((hi.astype(np.int16) - lo) >= STATIC_RANGE).astype(np.uint8)
+    return cv2.erode(moved, np.ones((2 * HIDDEN_GROW + 1,) * 2, np.uint8))
+
+
+def visible_mask(changed: np.ndarray, is_table: np.ndarray, box: tuple) -> np.ndarray:
+    """Camera pixels that show the table side: inside box, and changed since the first look
+    or cloth-coloured now.  Hidden is what never changed and is not cloth - a broadcast
+    graphic (untouched cloth stays visible, so a cell can be seen bare before its tile)."""
+    x0, y0, x1, y1 = box
+    vis = np.zeros_like(changed)
+    vis[y0:y1, x0:x1] = changed[y0:y1, x0:x1] | (is_table[y0:y1, x0:x1] > 0)
+    return vis
+
+
+def tile_fill(frame: np.ndarray, is_table: np.ndarray, lat: Lattice, g: tuple, vis: np.ndarray | None = None) -> float:
+    """Tile-coloured share of the middle of cell g (the rule of grid.occupancy, on samples;
+    given vis, on its visible samples only)."""
+    q = seen_points(lat, g, FILL_SAMPLES, is_table.shape, vis)
+    if not len(q):
+        return 0.0
     hsv = cv2.cvtColor(frame[q[:, 1], q[:, 0]][None], cv2.COLOR_BGR2HSV)[0]
     return float(tile_coloured(hsv, is_table[q[:, 1], q[:, 0]]).mean())
 
@@ -202,21 +255,40 @@ class BoardMixin:
         broadcast graphics or a score board lying there for good), and has not changed since
         the last look (nothing moving over it).  Returns those of them that hold something
         tile-coloured (fill share, as grid.occupancy), to be added to the occupancy of this look.
+
+        read_partial: a cell only partly shown - reaching out of the picture, or partly under
+        a broadcast graphic (pixels that never changed, see changed_mask) - is judged on its
+        visible part alone and noted in past.partial, if at least cfg.read_partial of it shows.
         """
         cfg, game, past = self.cfg, self.game, self.past
-        past.readable = set()
+        past.readable, past.partial = set(), {}
         if not cfg.read_past_roi or game is None or self.table_lab is None:
             return {}
         past.ext = self._grown_roi(lat)
-        cells = self._past_cells(lat, past.ext)
+        partial = bool(cfg.read_partial)
+        changed = self._update_changed(frame) if partial else None
+        reach = cfg.read_past_roi + PARTIAL_REACH if partial else cfg.read_past_roi
+        # (read_partial: one ring further, so a cell is seen bare before its tile even when it
+        #  is laid against a tile that can itself only be read later - G (-2,6) beside (-3,6))
+        cells = self._past_cells(lat, self._grown_roi(lat, reach, clip=not partial), rings=PARTIAL_RINGS if partial else 1)
         if not cells:
             past.prev = {}
             return {}
-        past.is_table = is_t = table_mask(frame, past.ext, colour=self.table_lab)[0]
+        box = self._grown_roi(lat, reach)                  # the table mask must cover partly visible cells too
+        past.is_table = is_t = table_mask(frame, box, colour=self.table_lab)[0]
+        vis = past.vis = visible_mask(changed, is_t, box) if partial else None
         out, prev = {}, {}
         for c, q in cells:
-            pts = clipped(cell_points(lat, c, CLOTH_SAMPLES), is_t.shape)
-            if is_t[pts[:, 1], pts[:, 0]].mean() >= CLOTH_SHARE:
+            whole = within(q, past.ext, 0.04 * lat.pitch)
+            cvis = None
+            if vis is not None:
+                share = visible_share(vis, lat, c)
+                if cfg.read_partial <= share < WHOLE_SHARE:
+                    past.partial[c], cvis = share, vis     # judged on its visible part
+                elif not whole:
+                    continue                               # too little of it shows, or wholly visible but too far out
+            pts = seen_points(lat, c, CLOTH_SAMPLES, is_t.shape, cvis)
+            if len(pts) and is_t[pts[:, 1], pts[:, 0]].mean() >= CLOTH_SHARE:
                 past.cloth_seen[c] = self.t                # bare cloth all over: no graphics, no board, no stack
             small = ring_thumb(frame, q, lat.pitch)
             if small is None:
@@ -225,25 +297,44 @@ class BoardMixin:
             if not self._past_still(c, small) or (c not in game.board and c not in past.cloth_seen and c not in past.opened):
                 continue
             past.readable.add(c)
-            fill = tile_fill(frame, is_t, lat, c)
+            fill = tile_fill(frame, is_t, lat, c, cvis)
             if fill >= FILL_SHARE:
                 out[c] = fill
         past.prev = prev
         return out
 
-    def _grown_roi(self, lat: Lattice) -> tuple:
-        """The play area grown by cfg.read_past_roi tile widths, within the picture."""
+    def _update_changed(self, frame: np.ndarray) -> np.ndarray:
+        """read_partial: fold this look into the per-pixel grey range since the first look and
+        return the mask of pixels that have changed (changed_mask).  A graphic laid over the
+        picture never changes; cloth under a tile laid since did."""
+        past = self.past
+        grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if past.lo is None or past.lo.shape != grey.shape:
+            past.lo, past.hi = grey.copy(), grey.copy()
+        else:
+            np.minimum(past.lo, grey, out=past.lo)
+            np.maximum(past.hi, grey, out=past.hi)
+        return changed_mask(past.lo, past.hi)
+
+    def _grown_roi(self, lat: Lattice, widths: float | None = None, clip: bool = True) -> tuple:
+        """The play area grown by `widths` (default cfg.read_past_roi) tile widths, within the
+        picture unless clip is False."""
         w, h = lat.size
         rx0, ry0, rx1, ry1 = self.cfg.roi or (0, 0, w, h)
-        m = self.cfg.read_past_roi * lat.pitch
+        m = (self.cfg.read_past_roi if widths is None else widths) * lat.pitch
+        if not clip:
+            return int(rx0 - m), int(ry0 - m), int(rx1 + m), int(ry1 + m)
         return int(max(rx0 - m, 0)), int(max(ry0 - m, 0)), int(min(rx1 + m, w)), int(min(ry1 + m, h))
 
-    def _past_cells(self, lat: Lattice, ext: tuple) -> list:
-        """(cell, corner quad) of the known tiles and the empty cells next to the board (or to
-        a hidden move) that lie inside ext but not inside the play area."""
+    def _past_cells(self, lat: Lattice, ext: tuple, rings: int = 1) -> list:
+        """(cell, corner quad) of the known tiles and the empty cells up to `rings` steps from
+        the board (or a hidden move) that lie inside ext but not inside the play area."""
         game = self.game
-        grown = set(game.board) | set(game.hidden)
-        cand = ({(g[0] + dx, g[1] + dy) for g in grown for dx, dy in NEIGH} - set(game.board)) | set(game.board)
+        grown, cand = set(game.board) | set(game.hidden), set(game.board)
+        for _ in range(rings):
+            near = {(g[0] + dx, g[1] + dy) for g in grown for dx, dy in NEIGH}
+            cand |= near - set(game.board)
+            grown |= near
         cells = []
         for c in cand:
             q = cell_quad(lat, c)
@@ -622,8 +713,8 @@ class BoardMixin:
     def _refit_colour(self, board: np.ndarray, lat: Lattice) -> None:
         crops, labels, shifts = [], [], []
         for g, inf in self.info.items():
-            if self._blocked(lat, g):
-                continue
+            if self._blocked(lat, g) or g in self.past.part_read:
+                continue                                   # (a partly shown tile: its crop holds graphics / edge)
             crop = self.clf.crop(board, lat, *g)
             if crop is None:
                 continue

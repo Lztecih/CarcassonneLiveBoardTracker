@@ -18,17 +18,16 @@ answer keys made by hand:
 
 | | Game G | Game H | Game I | Together |
 |---|---|---|---|---|
-| Tiles read, of 72 | 70 | 70 | 72 | 212 of 216 |
+| Tiles read, of 72 | 72 | 72 | 72 | 216 of 216 |
 | Tiles read wrong | 0 | 0 | 0 | 0 |
 | Whole moves right, of 71 | 66 | 68 | 67 | **201 of 213 (94 %)** |
 
 A whole move counts only if the tile, its cell and rotation, the player and the meeple
-decision are all right. The player is right on all 213 moves. Of the 12 moves missed,
-9 are meeple decisions (7 of them blue meeples, see [Limits](#limits)) and 3 are tiles the
-camera never showed whole.
+decision are all right. The player is right on all 213 moves. All 12 moves missed are
+meeple decisions, 10 of them about blue meeples (see [Limits](#limits)).
 
 G and H were used to build the system. Game I was kept out of tuning and run once per
-change. Settings: `--clock placer --det gate,locate,snap --read-past-roi 1`, then
+change. Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4`, then
 `vision.decode_moves`. Every number, and what went wrong on the way, is in
 [guide/results.md](guide/results.md).
 
@@ -92,8 +91,9 @@ your own video, and the trained classifier and detector are skipped until you tr
 - Two players, base game, one fixed overhead camera, a plain cloth. All the test games
   come from one broadcast with a blue cloth; on a second table (black cloth) only tile
   finding was tried.
-- A tile that is never wholly in the picture is not read (two each in games G and H).
-- **Blue meeples are still a real problem.** Of the 9 wrong meeple decisions, 7 are blue,
+- A tile that is never wholly in the picture is read only with `--read-partial` (two each in
+  games G and H), and a meeple on its hidden part cannot be seen at all.
+- **Blue meeples are still a real problem.** Of the 12 wrong meeple decisions, 10 are blue,
   and all 5 where a meeple was seen but put on the wrong feature are blue. Whether a blue
   figure stands or lies (lying = farmer) often cannot be told from above at about 60 px
   per tile: on games G and H the pose reader is unsure about 13 of 24 blue figures (2 of
@@ -115,7 +115,7 @@ your own video, and the trained classifier and detector are skipped until you tr
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (255 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (261 tests).
 
 ## Credits
 

@@ -105,13 +105,21 @@ class TileClassifier:
         self.shield_weight = 80.0            # cost per unit of shield evidence on the wrong side of the threshold
 
     # ------------------------------------------------------------------ crops
+    @staticmethod
+    def _crop_src(lat: Lattice, i: int, j: int) -> np.ndarray:
+        """Board-frame corners (top-left, top-right, bottom-left) of the crop of cell (i, j)."""
+        p = lat.pitch
+        x, y = lat.cell_xy(i, j)
+        m = PAD * p / S
+        return np.float32([[x - m, y - m], [x + p + m, y - m], [x - m, y + p + m]])
+
     def crop(self, board_bgr: np.ndarray, lat: Lattice, i: int, j: int) -> np.ndarray | None:
         """Cell (i, j) of the board frame -> (S+2*PAD)^2 Lab crop (uncorrected colour)."""
         p = lat.pitch
         x, y = lat.cell_xy(i, j)
         m = PAD * p / S
         side = S + 2 * PAD
-        src = np.float32([[x - m, y - m], [x + p + m, y - m], [x - m, y + p + m]])
+        src = self._crop_src(lat, i, j)
         dst = np.float32([[0, 0], [side, 0], [0, side]])
         A = cv2.getAffineTransform(src, dst)
         H, W = board_bgr.shape[:2]
@@ -147,6 +155,16 @@ class TileClassifier:
             self._patch = (lab, cv2.warpAffine(board_bgr, A64, (CNN_SIDE, CNN_SIDE), flags=cv2.INTER_AREA,
                                                borderMode=cv2.BORDER_REPLICATE))
         return lab
+
+    def crop_weights(self, vis_cam: np.ndarray, lat: Lattice, i: int, j: int) -> np.ndarray:
+        """The camera mask vis_cam (1 = this pixel shows the table side) cut like crop() cuts
+        cell (i, j): (S+2*PAD)^2 float weights, 0 off the picture.  The board-frame warp and
+        the crop are done as one affine map, so the picture edge stays sharp."""
+        side = S + 2 * PAD
+        A = cv2.getAffineTransform(self._crop_src(lat, i, j), np.float32([[0, 0], [side, 0], [0, side]]))
+        A = A @ np.vstack([lat.M, [0.0, 0.0, 1.0]])        # camera -> board frame -> crop
+        return cv2.warpAffine(vis_cam.astype(np.float32), A, (side, side), flags=cv2.INTER_AREA,
+                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
     def correct(self, lab: np.ndarray) -> np.ndarray:
         return lab * self.gain + self.bias
@@ -217,6 +235,45 @@ class TileClassifier:
                 best[kp] = base + self.shield_weight * max(0.0, z - SHIELD_THRESHOLD)
         if self.cnn is not None:
             best = best + self.cnn.fusion_term(self._cnn_patch(crop_lab))
+        return best, shift
+
+    def masked_costs(self, crop_lab: np.ndarray, weights: np.ndarray,
+                     edition: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """costs() on the visible part of a crop only: (cost[78], best_shift[78, 2]).
+
+        weights ((S+2*PAD)^2, from crop_weights) is 1 where the crop shows the table side and
+        0 where it does not (off the picture, under a broadcast graphic).  Every template
+        finds its position by squared error over the pixels it sees there, and is then
+        scored by the truncated error averaged over those pixels only (renormalised), as in
+        costs().  Template art only: the edge reader, the shield detector and the CNN look
+        at the whole crop, hidden part included, so they are left out.
+        """
+        Tw = self.tw[edition or self.edition]
+        obs_w = np.ascontiguousarray((self.correct(crop_lab) * W_LAB).astype(np.float32))
+        w = np.ascontiguousarray(weights, np.float32)
+        ones = np.ones((S, S), np.float32)
+        # sum_p w (T - O)^2 = sum w T^2 - 2 sum (w O) T + sum w O^2, at every shift at once
+        seen = cv2.matchTemplate(w, ones, cv2.TM_CCORR)
+        wo = np.ascontiguousarray(obs_w * w[..., None])
+        wo2 = cv2.matchTemplate(np.ascontiguousarray((obs_w ** 2).sum(axis=2) * w), ones, cv2.TM_CCORR)
+        n = 2 * PAD + 1
+        maps = np.empty((len(Tw), n, n), np.float32)
+        for k in range(len(Tw)):
+            t2 = np.ascontiguousarray((Tw[k] ** 2).sum(axis=2))
+            maps[k] = cv2.matchTemplate(w, t2, cv2.TM_CCORR) - 2.0 * cv2.matchTemplate(wo, Tw[k], cv2.TM_CCORR) + wo2
+        maps = maps / np.maximum(seen, 1.0) + _SHIFT_PEN
+        j = maps.reshape(len(Tw), -1).argmin(axis=1)
+        ty, tx = j // n, j % n
+        wins = np.lib.stride_tricks.sliding_window_view(obs_w, (S, S), axis=(0, 1))[ty, tx]      # (n_tpl, 3, S, S)
+        ww = np.lib.stride_tricks.sliding_window_view(w, (S, S))[ty, tx]                         # (n_tpl, S, S)
+        d = np.minimum(((Tw - wins.transpose(0, 2, 3, 1)) ** 2).sum(axis=3), TRUNC ** 2)
+        ct = (d * ww).sum(axis=(1, 2)) / np.maximum(ww.sum(axis=(1, 2)), 1.0) + _SHIFT_PEN.reshape(-1)[j]
+        best = np.full(len(CANDS), np.inf, np.float32)
+        which = np.zeros(len(CANDS), int)
+        for t in np.argsort(ct)[::-1]:                     # ascending cost wins: the last write is the best
+            best[self.tpl_cand[t]], which[self.tpl_cand[t]] = ct[t], t
+        shift = np.stack([tx[which] - PAD, ty[which] - PAD], axis=1).astype(np.int8)
+        self.last_tpl = which.copy()
         return best, shift
 
     def _cnn_patch(self, crop_lab: np.ndarray) -> np.ndarray:

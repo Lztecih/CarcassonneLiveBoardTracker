@@ -50,6 +50,13 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
         cfg.clock_roi = tuple(int(v) for v in a.clock_roi.split(","))
     if getattr(a, "read_past_roi", None):
         cfg.read_past_roi = float(a.read_past_roi)
+    if getattr(a, "read_partial", None):
+        if not cfg.read_past_roi:
+            msg = "--read-partial needs --read-past-roi"
+            if error:
+                error(msg)
+            raise ValueError(msg)
+        cfg.read_partial = float(a.read_partial)
     return cfg
 
 
@@ -74,6 +81,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--meeple-cnn", nargs="?", const=DEFAULT_WEIGHTS, default=None, metavar="WEIGHTS",
                     help="read the pose of yellow meeples with the trained CNN instead of the silhouette "
                          "(weights: models/meeple_cnn.pt unless a file is given)")
+    ap.add_argument("--read-partial", type=float, default=0.0,
+                    help="with --read-past-roi: read a tile there that is only partly shown (picture edge, graphics) "
+                         "from its visible part if at least this share shows (0 = off; try 0.4)")
 
 
 def main() -> None:

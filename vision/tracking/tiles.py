@@ -22,6 +22,19 @@ def past_match_ok(c: np.ndarray, legal: np.ndarray, max_cost: float) -> bool:
     return best <= max_cost and bool(legal[int(np.argmin(c))])
 
 
+def legal_margin(c: np.ndarray, legal: np.ndarray) -> float:
+    """How much the second-best legal candidate costs more than the best (inf: only one is legal)."""
+    two = np.sort(c[legal])[:2]
+    return float(two[1] - two[0]) if len(two) == 2 else float("inf")
+
+
+def partial_match_ok(c: np.ndarray, legal: np.ndarray, max_cost: float, margin: float) -> bool:
+    """A cell read from its visible part only (read_partial): as past_match_ok, and the best
+    legal candidate must beat the second-best legal one by at least `margin` - the visible
+    part has to single out one tile and turn, or the cell stays unread."""
+    return past_match_ok(c, legal, max_cost) and legal_margin(c, legal) >= margin
+
+
 class TileMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
 
@@ -262,28 +275,37 @@ class TileMixin:
             crop = self.clf.crop(board, lat, *g)
             if crop is None:
                 continue
-            c, sh = self.clf.costs(crop)
-            if cfg.det_snap:
-                c, sh = self._snap(board, lat, g, c, sh)
+            part = self._beyond(lat, g) and g in self.past.partial
+            if part:
+                c, sh = self._partial_costs(lat, g, crop)  # its visible part only (read_partial)
+            else:
+                c, sh = self.clf.costs(crop)
+                if cfg.det_snap:
+                    c, sh = self._snap(board, lat, g, c, sh)
             if float(c.min()) > cfg.not_tile_cost:         # a tile back, a stray object
                 self.pending.pop(g, None)
                 continue
-            if self._beyond(lat, g) and not self._past_ok(g, c):
+            if self._beyond(lat, g) and not (self._partial_ok(g, c) if part else self._past_ok(g, c)):
                 self.pending.pop(g, None)                  # beyond the play area: legal and confident only
                 continue
             p = self.pending.setdefault(g, {"sum": np.zeros_like(c), "n": 0, "t": self.t})
+            if p.get("partial", part) != part:             # read whole on one look, in part on another:
+                p.update(sum=np.zeros_like(c), n=0)        # the two cost scales do not add up
             p["sum"] += c
             p["n"] += 1
-            p["shift"], p["tpl"] = sh, self.clf.last_tpl.copy()
+            p["shift"], p["tpl"], p["partial"] = sh, self.clf.last_tpl.copy(), part
         # ---- more evidence for tiles placed recently (the first look is not always the best)
         for g, ev in self.evidence.items():
             if ev["n"] >= cfg.evidence_reads or g not in game.board or g not in occ or self._blocked(lat, g) \
                     or self.move_reads:
                 continue
+            part = g in self.past.part_read
+            if part and not (self._beyond(lat, g) and g in self.past.partial):
+                continue                                   # read in part: only its visible part is evidence
             crop = self.clf.crop(board, lat, *g)
             if crop is None:
                 continue
-            c, sh = self.clf.costs(crop)
+            c, sh = self._partial_costs(lat, g, crop) if part else self.clf.costs(crop)
             ev["sum"] += c
             ev["n"] += 1
             self.cost[g] = ev["sum"] / ev["n"]
@@ -309,6 +331,11 @@ class TileMixin:
         if cfg.det_gate and ready:
             kept = []
             for g in ready:
+                if self.pending[g].get("partial"):
+                    # read in part (read_partial): the detector was trained on whole tiles, and
+                    # its label must not overrule the rules-checked read (_det_label)
+                    kept.append(g)
+                    continue
                 cx, cy = self._cam_point(g)
                 hit = self._detector().tile_at(self._frame, cx, cy, tol=lat.pitch / 3.0, roi=self._det_box(lat, g))
                 if hit is None:
@@ -369,12 +396,29 @@ class TileMixin:
     def _past_ok(self, g: tuple, c: np.ndarray) -> bool:
         """May the tile read in cell g beyond the play area (read_past_roi) be taken?  See
         past_match_ok; the verdict goes to the timeline."""
-        legal = legal_mask(g, self._fixed()) & (self._bag_left()[TYPE_OF] > 0)
+        legal = self._legal_here(g)
         good = past_match_ok(c, legal, self.cfg.past_roi_cost)
         self._log_past(g, c, legal, good)
         return good
 
-    def _log_past(self, g: tuple, c: np.ndarray, legal: np.ndarray, good: bool) -> None:
+    def _partial_ok(self, g: tuple, c: np.ndarray) -> bool:
+        """May the tile read from the visible part of cell g (read_partial) be taken?  See
+        partial_match_ok; the verdict goes to the timeline."""
+        legal = self._legal_here(g)
+        good = partial_match_ok(c, legal, self.cfg.past_roi_cost, self.cfg.partial_margin)
+        self._log_past(g, c, legal, good, {"share": round(self.past.partial[g], 2),
+                                           "margin": round(min(legal_margin(c, legal), 1e4), 1)})
+        return good
+
+    def _partial_costs(self, lat: Lattice, g: tuple, crop: np.ndarray):
+        """Template costs of cell g over its visible pixels only (read_partial)."""
+        return self.clf.masked_costs(crop, self.clf.crop_weights(self.past.vis, lat, *g))
+
+    def _legal_here(self, g: tuple) -> np.ndarray:
+        """Candidates that may lie in cell g: edges agree with the neighbours, type left in the bag."""
+        return legal_mask(g, self._fixed()) & (self._bag_left()[TYPE_OF] > 0)
+
+    def _log_past(self, g: tuple, c: np.ndarray, legal: np.ndarray, good: bool, extra: dict | None = None) -> None:
         """A past_roi timeline entry: when the verdict for g changes, else every 10 s at most."""
         last = self.past.logged.get(g)
         if last is not None and last[0] >= self.t - 10.0 and last[1] == good:
@@ -384,7 +428,7 @@ class TileMixin:
         k = int(np.argmin(np.where(legal, c, np.inf))) if legal.any() else int(np.argmin(c))
         self.timeline.append({"t": self.t, "ev": "past_roi", "x": g[0], "y": g[1], "cost": round(best, 1),
                               "best": "%s%d" % CANDS[k], "raw": "%s%d" % CANDS[int(np.argmin(c))],
-                              "raw_cost": round(float(c.min()), 1), "ok": good})
+                              "raw_cost": round(float(c.min()), 1), "ok": good, **(extra or {})})
 
     def _remember(self, g: tuple, lab: dict) -> None:
         self.info[g] = {"cand": int(lab["cand"]), "shift": np.asarray(lab["shift"], np.float64).copy(), "tpl": int(lab["tpl"])}
@@ -475,6 +519,8 @@ class TileMixin:
         if self.cfg.det_gate and p.get("det") is not None and not self._det_label(g, p):
             return                                         # detector and classical read disagree: more looks
         self.pending.pop(g)
+        if p.get("partial"):
+            self.past.part_read.add(g)
         if self.game.phase == "over":
             # a new tile after the final, on a board that verifies in place: play goes on
             # play resuming must look like play: a tile joining an intact board
@@ -521,7 +567,11 @@ class TileMixin:
             # never inserted back at that date, only flagged read late if it is old
             ta, flip = self.past.cloth_seen.get(g), None
         late = ta is None or self.t - ta > self.cfg.hidden_secs + 5.0
-        if ta is not None and late and flip and flip[1] and self._insert_tile_at(g, ta, t_, r_):
+        # read in part (read_partial) a moment after its cell was last seen bare: a tile read
+        # meanwhile elsewhere came after it (G (-3,6): bare at 1627 s, the first look under a
+        # hand refused, read at 1641 s - after (-7,1), laid at 1633 s)
+        dated = (late and flip and flip[1]) or (p.get("partial") and not late)
+        if ta is not None and dated and self._insert_tile_at(g, ta, t_, r_):
             # its cell was seen to flip from table to tile long before it could be read:
             # its turn is then, not now
             self._remember(g, {"cand": k, "shift": p["shift"][k], "tpl": p["tpl"][k], "cost": mean})

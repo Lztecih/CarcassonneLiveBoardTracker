@@ -100,6 +100,10 @@ class TrackerConfig:
     read_past_roi: float = 0.0                           # tiles beside the board may be read this many tile widths beyond the
                                                          # play area (inside the picture, on cloth seen bare before); 0 = off
     past_roi_cost: float = 450.0                         # ... only if the best legal match costs at most this
+    read_partial: float = 0.0                            # with read_past_roi: a cell there only partly shown (cut by the edge
+                                                         # of the picture, partly under a graphic that never changes) is read
+                                                         # from its visible part if at least this share of it shows; 0 = off
+    partial_margin: float = 60.0                         # ... only if the best legal tile beats the second-best legal one by this
     final_after: float = 15.0                            # calm seconds after the 72nd tile before final scoring
     assume_instant_claims: bool = True                   # a feature completed unclaimed is taken to be claimed and scored
                                                          # on the spot by the player who completed it (never seen on camera)
