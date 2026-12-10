@@ -130,6 +130,10 @@ class TrackerConfig:
                                                          # read 3 to 6 of 24 figures confidently wrong, the silhouette 0)
     meeple_cnn_lying: float = 0.7                       # ... pooled (median) P(lying) above which a meeple lies
     meeple_cnn_standing: float = 0.3                     # ... and below which it stands; in between: unknown
+    feature_fixes: bool = False                          # which feature a meeple claims: (1) never one that already holds
+                                                         # a meeple (the rule, taken at its word); (2) a pose that no look
+                                                         # could give when the feature was decided is read later, once
+                                                         # (MeepleMixin._late_pose)
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right

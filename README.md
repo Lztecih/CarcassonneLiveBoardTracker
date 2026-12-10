@@ -20,16 +20,18 @@ answer keys made by hand:
 |---|---|---|---|---|
 | Tiles read, of 72 | 72 | 72 | 72 | 216 of 216 |
 | Tiles read wrong | 0 | 0 | 0 | 0 |
-| Whole moves right, of 71 | 67 | 70 | 69 | **206 of 213 (97 %)** |
+| Whole moves right, of 71 | 68 | 71 | 69 | **208 of 213 (98 %)** |
 
 A whole move counts only if the tile, its cell and rotation, the player and the meeple
-decision are all right. The player is right on all 213 moves. All 7 moves missed are
-meeple decisions, 6 of them about blue meeples (see [Limits](#limits)).
+decision are all right. The player is right on all 213 moves. All 5 moves missed are
+meeple decisions, 4 of them about blue meeples (see [Limits](#limits)).
 
 G and H were used to build the system. Game I was kept out of tuning and run once per
-change, with one exception: the last change (`--meeple-fixes`) repairs a fault that was
-tracked down on game I's turn 54, so that one move is not a held-out result.
-Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes`,
+change, with one exception: `--meeple-fixes` repairs a fault that was tracked down on game
+I's turn 54, so that one move is not a held-out result. The latest change
+(`--feature-fixes`) was worked out on G and H and gained one move on each; game I stayed
+at 69.
+Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes`,
 then `vision.decode_moves`. Every number, and what went wrong on the way, is in
 [guide/results.md](guide/results.md) and [guide/usage.md](guide/usage.md).
 
@@ -96,17 +98,22 @@ your own video, and the trained classifier and detector are skipped until you tr
 - A tile that is never wholly in the picture is read only with `--read-partial` (two each in
   games G and H). A meeple on its visible part is found with `--meeple-fixes`; one on its
   hidden part cannot be seen at all (a knight in game G, which costs two moves).
-- **Blue meeples are still a real problem.** Of the 7 wrong meeple decisions, 6 are blue,
-  and all 3 where a meeple was seen but put on the wrong feature are blue. Whether a blue
-  figure stands or lies (lying = farmer) often cannot be told from above at about 60 px
-  per tile: on games G and H the pose reader is unsure about 13 of 24 blue figures (2 of
-  23 yellow ones) and then goes by where the figure stands. A CNN trained for it was
-  confidently wrong on 3 to 6 of those 24, whatever was tried, so it is not used for blue
-  ([guide/models.md](guide/models.md)).
+- **Blue meeples are still the weak spot.** Of the 5 wrong meeple decisions, 4 are blue,
+  and the one meeple that was seen but put on the wrong feature is blue (game I). Whether
+  a blue figure stands or lies (lying = farmer) often cannot be told from above at about
+  60 px per tile: on games G and H the pose reader has no answer for 15 of 25 blue figures
+  (2 of 24 yellow ones) when the feature is decided, and then goes by where the figure
+  stands. For 13 of the 15 no look at the settled figure could be read; the case checked on
+  the footage is a figure at the edge of the board, whose outline is cut there. With `--feature-fixes`
+  the pose is read again later and 7 of the 15 then read "standing", rightly. Only a late
+  "standing" is trusted: the 3 late "lying" readings met on five games were all wrong,
+  and of the 10 late "standing" ones on G, H and I one was wrong (game I, where it did no
+  harm). A CNN trained for the pose was confidently wrong on 3 to 6 of 24 blue figures,
+  whatever was tried, so it is not used for blue ([guide/models.md](guide/models.md)).
   Better pictures of blue figures (closer, or higher resolution) are what is missing.
 - A meeple placed and taken back within a second or two can only be guessed.
 - Live scores are less sure than the move log: on these three games a player's final score
-  was off by 0 to 14 points.
+  was off by 0 to 4 points.
 
 ## More
 
@@ -118,7 +125,7 @@ your own video, and the trained classifier and detector are skipped until you tr
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (267 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (273 tests).
 
 ## Credits
 

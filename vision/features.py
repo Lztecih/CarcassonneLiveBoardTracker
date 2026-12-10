@@ -275,7 +275,7 @@ def _by_pose(feats, shares, lm, u, v, standing: bool, taken: set, exclude: set):
 
 def claim(type_: str, rot: int, pts: np.ndarray | None, u: float, v: float, lying: bool | None = None,
           taken: set[str] | None = None, exclude: set[str] | None = None,
-          pose_decides: bool = False) -> tuple[str, str, dict]:
+          pose_decides: bool = False, taken_hard: bool = False) -> tuple[str, str, dict]:
     """(feature id, feature type, detail) claimed by a meeple with footprint `pts` ((u, v) points).
 
     lying: pose (True lying, False standing, None unknown).  With `pose_decides` (the
@@ -284,10 +284,15 @@ def claim(type_: str, rot: int, pts: np.ndarray | None, u: float, v: float, lyin
     taken: feature ids already holding a meeple: avoided when there is an alternative.
     exclude: feature ids that cannot be claimed at all (completed before this meeple
     could have been put there).
+    taken_hard: the rule of the game, taken at its word: a meeple may not be put on a
+    feature that already holds one, so `taken` cannot be claimed either - as long as the
+    tile has a feature left that can.
     """
     feats = TILES[type_]["features"]
     exclude = exclude or set()
     taken = taken or set()
+    if taken_hard and any(f["id"] not in taken and f["id"] not in exclude for f in feats):
+        exclude = exclude | taken
     shares, fm, lm = footprint_shares(type_, rot, pts)
     if pose_decides and lying is not None:
         k = _by_pose(feats, shares, lm, u, v, standing=not lying, taken=taken, exclude=exclude)

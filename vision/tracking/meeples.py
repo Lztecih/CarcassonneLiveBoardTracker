@@ -351,8 +351,13 @@ class MeepleMixin:
         self.m_foot[key] = {"pts": pts, "u": u, "v": v, "lying": lying, "t": self.t, "first": q.get("t0", self.t),
                             "hist": list(q["pts"][-3:]), "n": 0, "poses": list(q.get("pose", [])), "late": []}
         taken, done = self._occupied_features(x, y)
+        # (feature_fixes) in the turn in progress `taken` is what the board held before this
+        # meeple came, so the rule applies as it stands: no meeple onto an occupied feature.
+        # (A meeple found later is judged on the board of its own turn in _refine_meeple.)
+        in_turn = (x, y) == game.last_cell and game.phase == "meeple"
         fid, ftype, _ = claim(tile["type"], tile["rot"], pts, u, v, lying=lying, taken=taken, exclude=done,
-                              pose_decides=self.cfg.farmers_lie_down)
+                              pose_decides=self.cfg.farmers_lie_down,
+                              taken_hard=self.cfg.feature_fixes and in_turn)
         # A meeple can only be put on the tile its owner has just placed, so every new
         # meeple says who laid its tile: strongly when it appears in that tile's own turn,
         # less so when it is found later on an older tile.  The order is re-decided over
@@ -538,7 +543,11 @@ class MeepleMixin:
         look of the blue farmer on (0,2) unreadable; deciding 2.5 s later on a shifted
         footprint turned it into a thief)."""
         foot = self.m_foot.get(key)
-        if foot is None or foot.get("done") or m.pts is None:
+        if foot is None or m.pts is None:
+            return
+        if foot.get("done"):
+            if self.cfg.feature_fixes:
+                self._late_pose(key, m, board, foot)
             return
         foot["n"] += 1
         foot["hist"].append(m.pts)
@@ -564,6 +573,44 @@ class MeepleMixin:
         self.timeline.append({"t": self.t, "ev": "pose", "x": key[0], "y": key[1], "player": key[2],
                               "pose": foot["lying"], "score": round(float(np.median(vals)), 3) if vals else None,
                               "n": len(vals), "cam": self._cam_point((key[0], key[1]), foot["u"], foot["v"])})
+        self._decide_feature(key, foot)
+
+    def _late_pose(self, key: tuple, m, board: np.ndarray, foot: dict) -> None:
+        """(feature_fixes) The feature was decided without a pose: no look could be read by
+        then.  That is the usual fate of a figure put down at the edge of the board, whose
+        outline is cut off where the board ends (silhouette) - a blue one above all, on the
+        blue cloth (G and H: 15 of 25 blue meeples had no pose when their feature was decided,
+        13 of them without one settled look that could be read).  Once it can be read - a
+        tile has been laid next to it - 2 x meeple_refine_reads looks are pooled and the kind
+        of feature is decided again, ONCE, on the footprint the first decision was made on
+        (H 1709 s: the blue knight on (-3,-4) stands on the tile's strip of field, half over
+        the edge of the board; read as a farmer, and readable from 1750 s on).
+
+        Only "standing" counts.  A late "lying" is logged and changes nothing: the two met
+        on the games used to build this (B 1304 s, D 397 s; -0.089 and -0.086, at the very
+        mark of pose_lying_above) were both knights, each picked up when its city was
+        finished, while the 13 late "standing" of G, H and B changed one feature, rightly."""
+        if foot.get("lying") is not None or foot.get("posed") or not self._pose_readable(key[:2], key[2]):
+            return
+        s_ = self._pose_look(board, m)
+        if s_ is None:
+            return
+        after = foot.setdefault("after", [])
+        after.append(s_)
+        if len(after) < 2 * self.cfg.meeple_refine_reads:
+            return
+        foot["posed"] = True
+        pose = self._pose_of(after, key[2])
+        self.timeline.append({"t": self.t, "ev": "pose", "x": key[0], "y": key[1], "player": key[2], "late": True,
+                              "pose": pose, "score": round(float(np.median(after)), 3), "n": len(after),
+                              "cam": self._cam_point((key[0], key[1]), foot["u"], foot["v"])})
+        if pose is False:
+            foot["lying"] = False
+            self._decide_feature(key, foot, late=True)
+
+    def _decide_feature(self, key: tuple, foot: dict, late: bool = False) -> None:
+        """Decide what the meeple at `key` claims on its pooled footprint and pose, and fix
+        the engine (log + replay) if that differs from what it has."""
         game = self.game
         x, y, colour = key
         mine = [mp for mp in game.meeples if (mp["x"], mp["y"], mp["player"]) == key]
@@ -589,14 +636,15 @@ class MeepleMixin:
         finally:
             self.game = keep
         fid, ftype, _ = claim(tile["type"], tile["rot"], foot["pts"], foot["u"], foot["v"], lying=foot["lying"],
-                              taken=taken, exclude=done, pose_decides=self.cfg.farmers_lie_down)
+                              taken=taken, exclude=done, pose_decides=self.cfg.farmers_lie_down,
+                              taken_hard=self.cfg.feature_fixes)
         if fid == cur:
             return
         log = [dict(e) for e in game.log]
         log[idx]["feature"] = fid
         self._replay(log)
         self.timeline.append({"t": self.t, "ev": "refine", "x": x, "y": y, "player": colour, "was": cur,
-                              "feature": fid, "ftype": ftype, "pose": foot["lying"]})
+                              "feature": fid, "ftype": ftype, "pose": foot["lying"], **({"late": True} if late else {})})
 
     def _occupied_features(self, x: int, y: int) -> tuple[set, set]:
         """Features of the tile at (x, y) that already hold a meeple, and those that cannot

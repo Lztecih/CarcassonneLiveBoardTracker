@@ -21,6 +21,9 @@ In `video` and `camera` modes the server also takes the tracker options of
   shown tile, compare every tile with the art of its current label, and take in the
   washed-out face of a side-lit yellow figure (off by default; see "Meeples that were
   never seen").
+- `--feature-fixes` which feature a meeple claims: never one that already holds a meeple,
+  and a pose that could not be read when the feature was decided is read again later (off
+  by default; see "Which feature a meeple claims").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -227,7 +230,7 @@ What changed, move by move:
 
 Seven moves are still wrong: three blue meeples on the wrong feature (G 42, H 64, I 4), the
 unseen knight of G (turns 64 and 66), and two claims made and taken back on the spot (G 54,
-I 55).
+I 55). G 42 and H 64 are right with `--feature-fixes` (next section).
 
 Limits:
 
@@ -243,6 +246,93 @@ Limits:
   tile detector's box. Measured on G and H the two are 0.04 of a tile apart at the figure
   (0.07 at most), and using the detector's box left the position errors as they were
   (median 0.06 of a tile, three figures over 0.2), so the box was not brought in.
+
+### Which feature a meeple claims (`--feature-fixes`)
+
+Three blue meeples were found but put on the wrong feature. Two of them are on G and H, the
+games used to build the system, and were looked at on the footage:
+
+- **G turn 42.** A farmer is laid beside a city that the same player's knight already
+  holds; the tile finishes that city. 58 % of the figure shows over the city, so it was
+  read as a second knight there, scored with the city and taken off the board at once.
+  The engine knew the city was occupied, but that only raised the bar a little.
+- **H turn 64.** A knight stands on the tile's strip of field, half over the edge of the
+  board. Where it stands says farmer; only the pose says knight, and the pose could not be
+  read: the outline of a figure hanging over the edge of the board is cut there, and a
+  feature is decided for good about 3 s after the figure appears. On G and H 15 of 25 blue
+  figures had no pose at that moment (2 of 24 yellow ones).
+
+The option changes two things:
+
+- **An occupied feature cannot be claimed**, as the rules say, when the tile has another
+  feature that can. It applies to a meeple seen in the turn in progress and to every
+  re-decision, both judged on the board as it was before the meeple came. In games G, H, B
+  and D the old rule had put a meeple on an occupied feature twice: G turn 42, and a yellow
+  sighting in game D that was dropped 16 s later.
+- **A pose that was missing at the decision is read later.** Once 24 looks can be read,
+  they are pooled, and if they say "standing" the feature is decided again, once, on the
+  figure's outline from the first decision. A late "lying" is logged (`pose` event with
+  `late`) and changes nothing.
+
+Measured with `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4
+--meeple-fixes`, before -> after adding `--feature-fixes`. The final score is the live
+tracker's, yellow-blue:
+
+| Game | Tiles read (of 72), wrong | Whole moves, decoded (of 71) | Final score (true) |
+|---|---|---|---|
+| G | 72, 0 -> 72, 0 | 67 -> 68 | 75-90 -> 75-102 (75-104) |
+| H | 72, 0 -> 72, 0 | 70 -> 71 | 121-77 -> 121-79 (123-79) |
+| I | 72, 0 -> 72, 0 | 69 -> 69 | 103-92 -> 103-92 (107-96) |
+| B | 72, 0 -> 72, 0 | no turn list | 103-95 -> 103-95 (99-83) |
+| D | 72, 0 -> 72, 0 | no turn list | 117-79 -> 117-79 (111-84) |
+
+Meeples that stay on the board, G, H and I together (37 of each colour in the keys):
+
+| | Right | Wrong feature | Not found | Extra |
+|---|---|---|---|---|
+| Blue, before -> after | 33 -> 35 | 3 -> 1 | 1 -> 1 | 1 -> 1 |
+| Yellow, before -> after | 37 -> 37 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+
+- **G turn 42** is a farmer from the first look, by the rule. It stays to the end and
+  scores 12, which takes blue's final score from 90 to 102 (true 104).
+- **H turn 64** becomes a knight at 1756.5 s, 48 s after it was put down, when a tile laid
+  next to it makes its outline whole. H then has all 71 moves right.
+- **Game I, kept out of tuning and run once: nothing changes**, 69 of 71. Its blue meeple
+  on the wrong feature (turn 4, a knight read as a farmer) got no late reading.
+- **B and D: nothing changes** but the logged late readings (8 and 3); the engine logs are
+  the same entry for entry. With the option off, game G is the same event for event.
+
+How good the late readings are, which is why only "standing" counts:
+
+| Late reading | G, H, I (turn lists) | B, D |
+|---|---|---|
+| standing | 10: 9 right, 1 wrong | 6, none changed a feature |
+| lying | 1: wrong | 2: both wrong |
+| unsure (changes nothing) | 6 | 3 |
+
+- The three late "lying" readings (-0.084 to -0.089, with the mark at -0.09) were all of
+  knights: one by the key of game I, two picked up when their city was finished (B 1304 s,
+  D 397 s). A first version acted on them; on B and D the tracker put both back when the
+  cities were finished, and the final scores did not move, but they were wrong for
+  minutes. So a late "lying" no longer counts.
+- The wrong late "standing" is a farmer of game I (turn 22, -0.142, the mark is -0.13). It
+  changed nothing because the only other feature of its tile, a city, already held a
+  meeple, so the first rule kept it on the field. On a tile with a free road or city it
+  would have turned a right farmer into a thief or knight.
+
+Five moves are still wrong: the blue knight of I turn 4, the unseen knight of G (turns 64
+and 66), and two claims made and taken back on the spot (G 54, I 55).
+
+Limits:
+
+- Both faults were found on G and H and both gains are on G and H. The held-out game did
+  not move, so there is no held-out evidence yet that the option helps.
+- The late reading uses the same outline test and the same two marks as the first one, and
+  it is wrong more often than the "0 of 24" measured on settled blue figures of G and H
+  would suggest: 4 wrong of 13 clear late readings where the truth is known or can be told
+  from a figure being picked up. These are the figures that could not be read at first.
+- A figure near the top or bottom of the picture is never read for its pose, early or late
+  (G turn 42 is one; the rule decided it).
 
 `vision.run_video --save DIR` rewrites `DIR/state.json` and a keyframe picture at every
 turn cut; `--resume DIR` starts from that game and re-finds and checks the board first.

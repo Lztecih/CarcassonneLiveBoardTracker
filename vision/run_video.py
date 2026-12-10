@@ -64,6 +64,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
                 error(msg)
             raise ValueError(msg)
         cfg.meeple_fixes = True
+    if getattr(a, "feature_fixes", False):
+        cfg.feature_fixes = True
     return cfg
 
 
@@ -94,6 +96,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--meeple-fixes", action="store_true",
                     help="with --read-partial: look for meeples on the visible part of partly shown tiles, "
                          "against the current label's art, and take in the shaded parts of yellow figures")
+    ap.add_argument("--feature-fixes", action="store_true",
+                    help="which feature a meeple claims: never one that already holds a meeple, and a pose "
+                         "that could not be read when the feature was decided is read later")
 
 
 def main() -> None:
