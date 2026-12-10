@@ -24,6 +24,18 @@ def unlike_art(res: np.ndarray, seen: np.ndarray | None, share: float) -> bool:
     return bool(strong[seen].mean() > share) if seen.any() else True
 
 
+# (refuse_orange_figures) Broadcast graphics draw flat orange discs over the board, and yellow's
+# colour test takes them in.  Paint of one flat colour, they are clearly redder than a yellow
+# figure, whose median hue stays well above this even where it is shaded.
+ORANGE_BELOW = 25.0                                        # median OpenCV hue (0-180) of a yellow blob's pixels
+
+
+def orange_disc(colour: str, hues: list) -> bool:
+    """Is a yellow figure, by the median hue of its looks so far, a drawn orange disc?"""
+    vals = [h for h in hues if h is not None]
+    return colour == "yellow" and bool(vals) and float(np.median(vals)) < ORANGE_BELOW
+
+
 class MeepleMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
 
@@ -120,9 +132,9 @@ class MeepleMixin:
                 self._firm_evidence(key)
                 continue
             q = self.m_pending.setdefault(key, {"n": 0, "u": [], "v": [], "lying": [], "pts": [], "t0": self.t,
-                                                "pose": [], "miss": 0})
+                                                "pose": [], "miss": 0, "hue": []})
             q["n"] += 1
-            q["u"].append(m.u); q["v"].append(m.v); q["lying"].append(m.lying)
+            q["u"].append(m.u); q["v"].append(m.v); q["lying"].append(m.lying); q["hue"].append(m.hue)
             q["pose"].append(self._pose_look(board, m))
             if m.pts is not None:
                 q["pts"].append(m.pts)
@@ -134,6 +146,9 @@ class MeepleMixin:
             newest = (g[0], g[1]) == self.game.last_cell or (g[0], g[1]) in self._recent_set or known_before
             if (newest and q["n"] >= cfg.confirm_reads) or \
                     (not newest and q["n"] >= 16 and self.t - q["t0"] >= 10.0 and q["n"] >= q.get("miss", 0)):
+                if cfg.refuse_orange_figures and orange_disc(key[2], q["hue"]):
+                    self._note_drop(key, "orange disc")    # a drawn graphic: stays a candidate, never placed
+                    continue
                 self._place_meeple(key, q)
                 del self.m_pending[key]
         for key in list(self.m_pending):

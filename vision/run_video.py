@@ -68,6 +68,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
         cfg.feature_fixes = True
     if getattr(a, "meeple_det_box", False):
         cfg.meeple_det_box = True
+    if getattr(a, "refuse_orange_figures", False):
+        cfg.refuse_orange_figures = True
     return cfg
 
 
@@ -104,6 +106,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--meeple-det-box", action="store_true",
                     help="measure meeples in the trained tile detector's box of their tile (centre and turn, pooled "
                          "over a few reads) instead of the lattice cell")
+    ap.add_argument("--refuse-orange-figures", action="store_true",
+                    help="never place a yellow figure as orange as the flat discs that broadcast graphics draw "
+                         "over the board (a drawn disc is not a meeple)")
 
 
 def main() -> None:

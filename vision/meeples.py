@@ -160,6 +160,7 @@ class Meeple:
     keep: np.ndarray | None = None            # board / not-table pixels of that patch
     inside: np.ndarray | None = None          # board pixels of that patch (tile cells, slightly grown)
     centre: tuple[float, float] | None = None # the blob's centroid in board-frame pixels (pose CNN crop)
+    hue: float | None = None                  # median OpenCV hue (0-180) of the blob's pixels
 
 
 # A meeple's outline seen from straight above when it lies on its back (unit box, y
@@ -369,7 +370,7 @@ class MeepleDetector:
         out: list[Meeple] = []
         self.near = []
         tile_area = p * p
-        frame = (lat, cells, x0, y0, keep_all, on_board)
+        frame = (lat, cells, x0, y0, keep_all, on_board, hsv)
         for colour in self.colours:
             raw = self._mask(lab, colour, hsv) & on_board
             mask = _clean(raw, gate)
@@ -398,7 +399,7 @@ class MeepleDetector:
                 frame: tuple) -> Meeple | None:
         """Component k of a colour mask (board frame, offset x0, y0) as a meeple on its tile,
         or None if it is not shaped like one or lies on no tile looked at."""
-        lat, cells, x0, y0, keep_all, on_board = frame
+        lat, cells, x0, y0, keep_all, on_board, hsv = frame
         p = lat.pitch
         bx, by, bw, bh = (st[k, c] for c in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
         # thinnest side: every key meeple of G and H (645 looks, both colours) measures
@@ -440,6 +441,7 @@ class MeepleDetector:
                    on_board[pb:pd, pa:pc].astype(bool))
         m.aspect, m.extent = float(aspect), float(extent)          # debugging aids
         m.centre = (float(cx), float(cy))                          # blob centroid, board frame
+        m.hue = float(np.median(hsv[ys + by, xs + bx, 0]))
         return m
 
     def _shaded(self, raw: np.ndarray, hsv: np.ndarray, L: np.ndarray, gate: np.ndarray | None,
@@ -448,7 +450,7 @@ class MeepleDetector:
         washed out (pale) and the other in shadow, so the strict test keeps only a strip of it,
         too small to pass (G (5,1), 1800-1865 s: 0.020-0.049 of a tile).  Pale yellow next to a
         core of proper yellow is taken in (shaded_mask), and the grown blob judged as usual."""
-        lat, cells, x0, y0, keep_all, on_board = frame
+        lat, cells, x0, y0, keep_all, on_board, _ = frame
         p = lat.pitch
         tile_area = p * p
         grown = _clean(shaded_mask(raw, hsv, L, p) & on_board, gate)

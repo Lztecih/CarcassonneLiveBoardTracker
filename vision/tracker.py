@@ -140,6 +140,8 @@ class TrackerConfig:
                                                          # and partly shown ones keep the lattice (MeepleMixin._det_boxes);
                                                          # a figure of the cloth's own colour is then never read "lying"
                                                          # (MeepleMixin._table_coloured)
+    refuse_orange_figures: bool = False                  # a yellow figure as orange as the flat discs broadcast graphics draw
+                                                         # over the board is never placed (MeepleMixin._meeples, orange_disc)
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right
