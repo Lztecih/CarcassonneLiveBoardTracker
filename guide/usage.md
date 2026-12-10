@@ -11,7 +11,10 @@ In `video` and `camera` modes the server also takes the tracker options of
 - `--players` meeple colours in seating order (`red blue yellow green black pink`). Who
   moves first is worked out from the first meeples placed.
 - `--roi` the play area in camera pixels (`x0,y0,x1,y1`). Keep score boards, tile stacks
-  and boxes outside it.
+  and boxes outside it, and stop it short of anything a broadcast lays over the picture
+  (bars, banners, panels). A tile under a graphic outside the play area is read from the
+  part that shows (`--read-past-roi 1 --read-partial 0.4`); inside it, the tile is read
+  late and its meeple can be lost (game B, see [results.md](results.md)).
 - `--read-past-roi N` also read tiles laid up to N tile widths beyond the play area (off by
   default; 1 was tested, see "Tiles beyond the play area").
 - `--read-partial SHARE` with `--read-past-roi`: also read a tile there that is only partly
@@ -27,6 +30,11 @@ In `video` and `camera` modes the server also takes the tracker options of
 - `--meeple-det-box` measure a tile's meeples in the tile detector's box of that tile (its
   centre and turn) instead of the lattice cell (off by default; see "Meeples measured on
   the tile itself").
+- `--refuse-orange-figures` never place a yellow figure that is as orange as the flat discs
+  a broadcast draws over the board (off by default; see "Drawn graphics are not meeples").
+- `--claim-fixes` a claim made and taken back on the spot is also worked out for a tile
+  that was read late, and is kept when the order of play is re-decided elsewhere (off by
+  default; see "Claims made and taken back on the spot").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -339,6 +347,14 @@ Limits:
   from a figure being picked up. These are the figures that could not be read at first.
 - A figure near the top or bottom of the picture is never read for its pose, early or late
   (G turn 42 is one; the rule decided it).
+- **A wrong "standing" still wins over where the figure lies.** Game D, turn 68: a blue
+  farmer lying in a field, read "standing" (-0.14), goes on the road and blue ends 5 points
+  short. A rule "standing is not believed for a figure that touches no road, city or
+  monastery and is clear of them" was measured on G, H, B and D and dropped: of about 70
+  standing figures five touch nothing, and the farmer of D is 0.127 tile from its road
+  while a real thief of H is 0.135 from its own. Tried on H, the rule turned that thief
+  into a farmer (71 -> 70 moves). Distance does not tell the two apart; a better pose
+  reading for blue would.
 
 ### Meeples measured on the tile itself (`--meeple-det-box`)
 
@@ -356,8 +372,10 @@ magenta a meeple found on the last look.*
   centre and a turn for every tile; the size stays the lattice pitch. Tiles do not move
   once laid, so the readings are pooled per cell: the median of the last 5, used from 3 on.
   The pass runs on every look while a tile is new (a candidate, or laid for under 120 s and
-  with fewer than 5 readings), then every 30 s. All readings are dropped when the board is
-  moved. It adds 10 to 30 s to a game.
+  with fewer than 5 readings), then every 30 s. The readings are kept in the camera picture
+  and turned into the lattice in hand when they are used, so they hold while the lattice of
+  a small board is re-fitted; they are dropped when the board itself is moved. It adds 10
+  to 30 s to a game.
 - **What is measured in it.** The tile is cut out in its box and compared with its art
   there. Where a figure stands on the tile, its outline over the tile's features, and which
   of two tiles a figure between them belongs to are all taken in the box. The fit to the
@@ -428,7 +446,8 @@ the same on G, B and D):
 - **H, 312 s: a broadcast graphic is taken for a meeple.** A round orange mark drawn over
   a tile's corner passes as a yellow knight and stays in the game for two minutes, until it
   is dropped as not seen again. The lattice path takes another mark of the same graphic for
-  a farmer for 6 s, with or without the option. Nothing guards against drawn graphics.
+  a farmer for 6 s, with or without the option. `--refuse-orange-figures` (next section)
+  guards against these.
 - With the option off, game G is the same event for event.
 
 Limits:
@@ -444,6 +463,137 @@ Limits:
   only by the arm test and by the box having to lie within 0.3 tile of a cell.
 - A single tile nudged out of place is followed only through the 30 s re-read and the
   median of 5.
+
+### Drawn graphics are not meeples (`--refuse-orange-figures`)
+
+While a commentator explains a position, the broadcast draws marks over the board. One of
+them is a flat orange disc with a number in it, about as big as a meeple seen from above.
+It passes the yellow colour test, so it was placed as a yellow meeple: in H a "knight" that
+stayed for two minutes (312 to 435 s) and a "farmer" for 6 s, in D a "knight" for 16 s.
+
+- **What tells a disc from a meeple: its hue.** A disc is one flat colour: OpenCV hue 21
+  on every look at every disc. The 55 real yellow figures placed on G, H, B and D have a
+  hue of 28 to 33 (the median over the figure's pixels). With the option, a yellow
+  candidate whose hue is below 25 is never placed. It stays a candidate, is logged as
+  dropped ("orange disc") and goes when the graphic goes.
+- **What did not tell them apart**, measured on the same looks: a hand or arm near the
+  spot, the spot having been bare before, drawn lines found in the frame, several figures
+  appearing at once.
+
+Measured with `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4
+--meeple-fixes --feature-fixes --meeple-det-box`, before -> after adding
+`--refuse-orange-figures`. One row per game; "refused" counts the candidates turned down as
+discs, "false meeples" the discs that got into the game; the final score is the live
+tracker's, yellow-blue:
+
+| Game | Refused | False meeples | Whole moves, decoded (of 71) | Final score (true) |
+|---|---|---|---|---|
+| G | 0 | 0 -> 0 | 68 -> 68 | 75-102 -> 75-102 (75-104) |
+| H | 4 | 2 -> 0 | 71 -> 71 | 121-79 -> 123-79 (123-79) |
+| B | 0 | 0 -> 0 | no turn list | 103-95 -> 103-95 (99-83) |
+| D | 2 | 1 -> 0 | no turn list | 117-79 -> 117-79 (111-84) |
+
+- G and B are the same event for event (504 and 663 events).
+- **H gains its 2 missing points.** The false farmer of 321 s stood on the tile of a road
+  claim that yellow had made and taken back. When the order of play was re-decided at
+  1282 s the claim was dropped because "the placer has a meeple of its own there". Without
+  the false farmer the claim stays (`--claim-fixes` mends that rule itself).
+- D: the false knight is gone; moves and score are the same.
+
+Limits:
+
+- One broadcast, one colour of disc. A mark of another colour is not covered. Its magenta
+  lines, skulls and warning triangles made no meeple in these games.
+- The gap is 3 hue steps: 25 against 28 for the most orange real figure. Under warmer light
+  a real yellow meeple could be refused. Only yellow is guarded.
+- Game I was not run for this option alone; it is run once for the whole set of changes
+  ([results.md](results.md)).
+
+### Claims made and taken back on the spot (`--claim-fixes`)
+
+A player who finishes a small road or city often puts a meeple on it and takes it straight
+back with the points. The meeple is in the picture for a second or not at all, so when a
+tile finishes a feature nobody holds, the tracker assumes its placer claimed it. Two things
+lost such a claim:
+
+- **A tile read late.** A tile that cannot be read when it is laid (under a hand, or at the
+  rim of the play area) is written into the log at its own turn once it can be read. Its
+  turn was not watched, so no claim was assumed. G move 54: the tile's lower edge lay on
+  the border of the play area, its outline counted as an arm for 40 s, and blue's 2-point
+  road was missed. With the option such a tile is judged at its own turn once it has lain
+  for 10 s; a meeple of its placer seen on it by then means there was no instant claim. A
+  tile read late and logged as a *new* turn still gets no claim, because its place in the
+  log is not its turn.
+- **A re-ordering.** When new evidence changes who laid some tiles, assumed claims are
+  checked again, and one was dropped on any tile where its placer had a meeple of that
+  turn: also where the placer had not changed, and for a false sighting already taken
+  off. H lost yellow's 2-point road at 1282 s that way. Over the 319 stored runs of G, H,
+  B and D this rule dropped a claim in 31 runs, each time this one, each time wrongly. With
+  the option a claim is dropped only on a tile whose placer changed.
+
+Same settings as above (without `--refuse-orange-figures`), before -> after adding
+`--claim-fixes`; one row per game:
+
+| Game | Whole moves, decoded (of 71) | Final score (true) | What changed |
+|---|---|---|---|
+| G | 68 -> 69 | 75-102 -> 75-104 (75-104) | one claim added: blue's road, move 54 |
+| H | 71 -> 71 | 121-79 -> 123-79 (123-79) | the claim of 1282 s is kept |
+| B | no turn list | 103-95 -> 103-95 (99-83) | nothing, event for event |
+| D | no turn list | 117-79 -> 117-79 (111-84) | nothing, event for event |
+
+- With the option off, game G is the same event for event.
+- The other tiles read late on these games get no claim. The keys agree for G 64 and 68
+  and H 10, 36, 40 and 44; D 54 has no key to check against.
+
+Limits:
+
+- The gain on G is one claim, and the key's entry for it was itself worked out from the
+  broadcast's score box, not seen.
+- G's two wrong moves that are left (64 and 66) are the knight the camera never shows.
+- Game I was not run for this option alone ([results.md](results.md)).
+
+### Two faults in how the detector's boxes were used (fixed, no option)
+
+- **`snap` cut tiles at the wrong angle.** `snap` reads a tile a second time in a crop cut
+  at the detector's centre and angle, and keeps that reading if it fits better. The
+  detector gives the angle in radians, in the camera picture; it was used as degrees in the
+  board's frame. The second crop was therefore cut at about the lattice's own turn (2.7
+  degrees on G) and not the tile's (5.1 degrees in the median over G's snapped tiles). On G
+  the two lie close enough that nothing showed. The turn is now carried into the board's
+  frame.
+- **The boxes went stale when the lattice was re-fitted.** A tile's readings were stored as
+  an offset from its lattice cell and dropped only when the board was found again after a
+  move. The lattice of a small board is re-fitted many times a minute (G: 41 times between
+  237 and 322 s, its turn going back and forth between -0.8 and -6.0 degrees; D: its tile
+  size from 61.4 to 66.5 px in 5 s), and each time the stored offsets pointed elsewhere.
+  The readings are now kept in the camera picture, where a tile stays put while the lattice
+  estimate moves. They are dropped when the board itself moved: found again after a move,
+  rebuilt, re-fitted more than 0.2 tile away, or the start tile squared up.
+
+Same settings as the table of `--meeple-det-box`, three runs per game: before -> `snap`
+fixed -> both fixed. "In the box / on the cell" counts the meeples measured in the
+detector's box and on the lattice cell:
+
+| Game | Whole moves, decoded (of 71) | Final score | Meeples in the box / on the cell |
+|---|---|---|---|
+| G | 68 -> 68 -> 68 | 75-102 in all three | 20 / 0 -> 21 / 0 -> 21 / 0 |
+| H | 71 -> 71 -> 71 | 121-79 in all three | 30 / 1 in all three |
+| B | no turn list | 103-95 -> 105-95 -> 105-95 | 25 / 1 -> 26 / 1 -> 25 / 2 |
+| D | no turn list | 117-79 in all three | 30 / 1 in all three |
+
+- **B finds one more meeple, through the `snap` fix.** The tile at the board's cell (0,13)
+  is read 86 s earlier (1847 s, not 1933 s) and yellow's knight on it is found. Against the
+  meeples checked by eye at 1920 s, 12 -> 13 of 13 are right. The last two moves of B also
+  alternate now; before, both went to yellow.
+- G with the `snap` fix shows a wrong yellow farmer for 13 s (373 to 386 s). It is taken
+  off again and no move changes.
+- The second fix changes no move in any game: a few candidates are dropped at other
+  moments and some sightings come 0.25 to 10 s earlier or later.
+- Tiles read: 72 of 72, none wrong, in all twelve runs.
+
+Limits: each variant ran once. B and D have no turn list, so their moves were compared
+between runs only. A small board that is turned by hand without being slid keeps its old
+readings until new ones outvote them (the median of 5, used from 3).
 
 `vision.run_video --save DIR` rewrites `DIR/state.json` and a keyframe picture at every
 turn cut; `--resume DIR` starts from that game and re-finds and checks the board first.
@@ -464,6 +614,7 @@ solo variant). Nothing was retrained. Tiles found, counted by eye on two frames:
 
 The last row's settings were chosen on these same two frames, so it is optimistic. Tile types and
 rotations on this video were not checked (no answer key). Misses are mostly at the board's rim and
-the frame's edge. Demo clip: `docs/demo/new_table_tile_reader.mp4`, made by `scripts/demo_new_table.py`.
-A live dashboard run of game I at 1.5x (every frame processed, final 121-80 as offline) is
-`docs/demo/game_i_live_dashboard.mp4`; at 6x the server drops frames and the final came out 92-85.
+the frame's edge. `scripts/demo_new_table.py` makes a clip of it (kept locally, not in this repository).
+In a live dashboard run of game I at 1.5x every frame was processed and the final was 121-80, as
+offline; at 6x the server drops frames and the final came out 92-85. The same holds on a busy
+machine: while other jobs took the processor, a run of game G at 0.5x skipped frames.

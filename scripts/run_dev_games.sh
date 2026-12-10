@@ -17,7 +17,9 @@ for g in $GAMES; do
   case $g in
     a) $PY -u -m vision.run_video data/footage/wc2026/final_4fps.mp4 --start 365 --end 2450 --roi 640,0,1400,1010 $P $X \
          --checkpoints "$(seq_ 620 2381 80)" --out data/runs/final_$TAG.json > data/runs/final_$TAG.log 2>&1 ;;
-    b) $PY -u -m vision.run_video data/footage/wc2026_semi/semi_4fps.mp4 --start 92 --end 2060 --roi 680,40,1360,1080 $P $X \
+    b) # the play area stops short of the broadcast's bars (top to y=60, bottom from y=1022): a tile under one is
+       # read from its visible part (--read-past-roi 1 --read-partial 0.4); inside the play area it was read late
+       $PY -u -m vision.run_video data/footage/wc2026_semi/semi_4fps.mp4 --start 92 --end 2060 --roi 680,60,1360,1020 $P $X \
          --checkpoints "$(seq_ 100 2061 20)" --out data/runs/semi_$TAG.json > data/runs/semi_$TAG.log 2>&1 ;;
     c) $PY -u -m vision.run_video data/footage/wc2026_qf/qf_4fps.mp4 --start 112 --end 1645 --roi 650,60,1570,1010 $P $X \
          --checkpoints "$(seq_ 120 1646 20)" --out data/runs/qf_$TAG.json > data/runs/qf_$TAG.log 2>&1 ;;

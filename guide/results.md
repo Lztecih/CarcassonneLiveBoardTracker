@@ -2,6 +2,45 @@
 
 [← Back to the README](../README.md)
 
+## Where it stands now
+
+Every game run once with the options of the README's command: `--clock placer
+--det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes
+--meeple-det-box --refuse-orange-figures --claim-fixes`. Each row is a game. The columns are
+the tiles read right at the end of the game, the whole moves right (only G, H and I have a
+turn-by-turn key), the final score as read beside the true one, and the meeples right
+against a hand-made list of the meeples on the board at one moment (only B and D have one
+that was checked here).
+
+| game | tiles | whole moves | final score, read (true) | meeples at one moment |
+|---|---|---|---|---|
+| G | 72 / 72 | 69 / 71 | 75–104 (75–104) | – |
+| H | 72 / 72 | 71 / 71 | 123–79 (123–79) | – |
+| I, held out | 72 / 72 | 69 / 71 | 103–96 (107–96) | – |
+| B | 72 / 72 | no key | 103–83 (99–83) | 13 of 13 at 1920 s |
+| D | 72 / 72 | no key | 117–79 (111–84 in the broadcast's box) | 11 of 14 at 1633 s |
+
+- **G.** Both misses are one knight on a part of a tile the camera never shows.
+- **I** was run once for the last set of changes (`--refuse-orange-figures`, `--claim-fixes`
+  and the two fixes to how the detector's boxes are used) and came out at 69, down from 70.
+  One miss is the old one, an instant claim that was not inferred. The other is new: a blue
+  farmer the key does not have. It has not been traced, because looking into it would be
+  tuning on the held-out game. The same changes took G from 68 to 69 and left H at 71, so
+  the three games together stay at 209 of 213.
+- **B.** The play area used to take in the broadcast's bottom band, where a name banner
+  hides part of a tile. Drawn short of it (`--roi 680,60,1360,1020`), the tile is read at
+  its turn with the knight on it, and a city that was scored as a tie goes to one player:
+  103–95 became 103–83. The 4 points still too many are an instant claim of a 4-point city
+  that the tracker assumed and that was not made.
+- **D.** One player has 6 points too many, booked at 1592 s; the broadcast's score box may
+  have stopped following by then, which was not verified. The other has 5 too few: a blue
+  farmer lying in a field was read as standing and booked on the road beside it. The three
+  meeples wrong at 1633 s are that farmer, a thief placed one second after the list's
+  moment, and a blue knight booked one tile away from where the list (unsure there) has it.
+
+What each option does and what it changed, game by game, is in [usage.md](usage.md). The
+rest of this page is the history of how the numbers got here.
+
 ## Measuring accuracy
 
 ```bash
@@ -90,7 +129,8 @@ original key).
 
 Game B's score error went up from 1.2 to 5.3 with the newer tracker (5.5 now): it now sees a real
 blue knight in a city where yellow's second knight stands beside the yellow name banner
-and is not seen, so the city is scored as a tie.
+and is not seen, so the city is scored as a tie. (Solved later by drawing the play area
+short of that banner: see "Where it stands now" at the top.)
 
 Switching the trained per-tile detector on (`--det gate,locate,snap`) changes none of
 these whole-game numbers, on the development games or on I.
