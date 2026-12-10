@@ -46,6 +46,16 @@ class Lattice:
     def warp(self, frame: np.ndarray, interp=cv2.INTER_LINEAR) -> np.ndarray:
         return cv2.warpAffine(frame, self.M, self.size, flags=interp, borderMode=cv2.BORDER_REPLICATE)
 
+    def board_turn(self, x: float, y: float, angle: float) -> tuple:
+        """A tile seen by the tile detector at camera point (x, y), its x-axis at `angle`
+        (radians, camera frame) -> (bx, by, turn): its centre in the board frame and its turn
+        there in degrees, folded to -45..45 - the angle TileClassifier.crop_at cuts it upright at."""
+        h = self.pitch / 2
+        c = np.array([[[x, y], [x + np.cos(angle) * h, y + np.sin(angle) * h]]], np.float32)
+        b = cv2.transform(c, self.M).reshape(2, 2)
+        turn = float(np.degrees(np.arctan2(b[1, 1] - b[0, 1], b[1, 0] - b[0, 0])))
+        return b[0, 0], b[0, 1], (turn + 45.0) % 90.0 - 45.0
+
 
 def table_mask(frame_bgr: np.ndarray, roi: tuple[int, int, int, int] | None = None,
                colour: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:

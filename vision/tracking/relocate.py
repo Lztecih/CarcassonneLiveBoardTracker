@@ -148,6 +148,7 @@ class RelocateMixin:
             self.reverify.discard(g)
         self.ref_pitch, self.ref_angle = self.pitch, self.angle       # verified by tile identities
         self.lat = self._lattice(frame.shape)
+        self._board_moved()
         # known tiles whose cell shows bare table although the rest was found in place:
         # taken away (a withdrawn tile), not a sign the board moved
         self.empty_ok = {g for g in known if g not in shifts and self._table_share(self.lat, g) > 0.7}
@@ -244,6 +245,7 @@ class RelocateMixin:
             self.reverify.discard(g)
         self.ref_pitch, self.ref_angle = self.pitch, self.angle
         self.lat = self._lattice(frame.shape)
+        self._board_moved()
         self.empty_ok = {g for g in known_l if g not in shifts and self._table_share(self.lat, g) > 0.7}
         self.timeline.append({"t": self.t, "ev": "relocate", "since": r["since"], "how": "det_locate",
                               "located": len(conf), "matched": m, "readable": n, "inside": inside,
@@ -387,6 +389,7 @@ class RelocateMixin:
         self.clf.gain, self.clf.bias, self.clf.colour = clf2.gain.copy(), clf2.bias.copy(), copy.deepcopy(clf2.colour)
         self.clf.edition = clf2.edition
         self.lat = self._lattice(frame.shape)
+        self._board_moved()
         board = self.lat.warp(frame)
         for g in list(self.info):
             if g not in g2.board:
@@ -475,6 +478,7 @@ class RelocateMixin:
             self.info[g]["tpl"] = tpl
         if moved:
             self.pending.clear(); self.empty.clear()      # cells have shifted under the evidence
+            self._board_moved()
         self.move_reads = 0
         self.lat = self._lattice(frame.shape)
         self.timeline.append({"t": self.t, "ev": "refit", "tiles": len(known), "matched": m,

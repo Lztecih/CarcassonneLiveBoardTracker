@@ -184,12 +184,13 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.m_uv: dict[tuple, tuple] = {}
         self.m_foot: dict[tuple, dict] = {}              # (x, y, player) -> footprint, centre, pose at placement
         self.last_meeples: list = []
-        self.m_frames: dict = {}                         # meeple_det_box: cell -> TileBox its meeples were last measured in
+        self.m_frames: dict = {}                         # meeple_det_box: cell -> the reading of the box its meeples were
+                                                         # last measured in (camera frame; MeepleMixin._tile_box)
         self.dbox: dict = {}                             # meeple_det_box: cell -> the tile detector's recent readings of it
         self.dbox_med: dict = {}                         # ... their median, once there are enough (MeepleMixin._det_boxes)
         self.dbox_first: dict = {}                       # ... when the cell was first looked for
         self.dbox_t = -1e9                               # ... when the detector last read the play area
-        self.dbox_tl = 0                                 # ... timeline length at the last call (to notice a relocation)
+                                                         # (all but dbox_t dropped by MeepleMixin._board_moved)
         # motion / hands
         self.prev_small: np.ndarray | None = None
         self.diffs: list[np.ndarray] = []                # changed pixels (1/4 scale of the roi), last few frames
@@ -593,7 +594,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def _tile_off(self, g: tuple) -> tuple:
         """Where the tile at cell g lies, for tile_frame: the tile detector's box its meeples
         were last measured in (meeple_det_box), else the lattice cell moved by the art alignment."""
-        fr = self.m_frames.get(g)
+        fr = self._tile_box(g)
         if fr is None:
             sh = self.info.get(g, {}).get("shift", (0, 0))
             px = self.lat.pitch / S

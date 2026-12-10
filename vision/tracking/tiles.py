@@ -498,14 +498,16 @@ class TileMixin:
         hit = self.snap_cache[g][1]
         if hit is None or hit["dist"] < 0.08 * p:
             return c, sh                                   # none, or already on the lattice
-        b = cv2.transform(np.array([[hit["cam"]]], np.float32), lat.M).reshape(2)
-        rel = float(hit.get("angle") or 0.0)
+        bx, by, turn = lat.board_turn(hit["cam"][0], hit["cam"][1], hit["angle"])
+        b = (float(bx), float(by))
         best = (float(c.min()), c, sh)
-        for ang in {0.0, rel - lat.angle, lat.angle - rel, rel + lat.angle}:
-            ang = (ang + 45.0) % 90.0 - 45.0
+        # cut square to the lattice, and at the tile's own turn in the board frame: the
+        # detector's angle is in radians and in the camera frame (G's snapped tiles:
+        # -0.144..0.005 rad, median -0.089 = -5.1 deg, under a lattice turned -2.74 deg)
+        for ang in {0.0, turn}:
             if abs(ang) > 15.0:
                 continue
-            crop = self.clf.crop_at(board, float(b[0]), float(b[1]), p, ang)
+            crop = self.clf.crop_at(board, b[0], b[1], p, ang)
             if crop is None:
                 continue
             c2, sh2 = self.clf.costs(crop)

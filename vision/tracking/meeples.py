@@ -1,7 +1,6 @@
 """Meeples: seeing them, which feature they claim, and correcting that later."""
 from __future__ import annotations
 
-import cv2
 import numpy as np
 
 from carcassonne.engine import Game
@@ -71,7 +70,7 @@ class MeepleMixin:
             if frame is None:
                 self.m_frames.pop(g, None)
             else:
-                self.m_frames[g] = frame
+                self.m_frames[g] = self.dbox_med[g]       # the camera reading the box was cut by
             res = self.clf.residual(crop, inf["cand"], sh, tpl=tpl)
             d = res > 20
             seen = self._seen_part(lat, g, sh) if part else None
@@ -251,15 +250,11 @@ class MeepleMixin:
     DBOX_NEAR = 0.3                                        # detection centre within this many tiles of the cell centre
 
     def _det_boxes(self, lat: Lattice) -> None:
-        """(meeple_det_box) Keep self.dbox: cell -> recent detector readings (dx, dy, angle):
-        centre off the lattice cell centre (tiles) and turn in the board frame (deg); and
-        self.dbox_med: their median, for the cells with DBOX_TRUST readings."""
-        for e in self.timeline[self.dbox_tl:]:
-            if e["ev"] == "relocate":                      # the board was moved (or rebuilt): read it anew
-                self.dbox.clear()
-                self.dbox_med.clear()
-                self.dbox_first.clear()
-        self.dbox_tl = len(self.timeline)
+        """(meeple_det_box) Keep self.dbox: cell -> recent detector readings (x, y, angle) in the
+        camera frame: the tile's centre (px) and its x-axis (rad, folded to -pi/4..pi/4: a tile's
+        turn is defined only up to quarter turns); and self.dbox_med: their median, for the
+        cells with DBOX_TRUST readings.  Kept in the camera frame, they survive a refit that
+        only re-estimates the lattice's turn or pitch from the same picture (_tile_box)."""
         # a tile is read from the moment it is a candidate (pending): its meeple is usually
         # confirmed within 0.2-3 s of the tile itself, too soon for readings begun only then
         board = set(self.game.board) | set(self.pending)
@@ -284,19 +279,15 @@ class MeepleMixin:
         for d in dets:
             if not 0.85 <= d["size"] / p <= 1.25:
                 continue
-            c = np.array([[[d["x"] + x0, d["y"] + y0],
-                           [d["x"] + x0 + np.cos(d["angle"]) * p / 2, d["y"] + y0 + np.sin(d["angle"]) * p / 2]]], np.float32)
-            b = cv2.transform(c, lat.M).reshape(2, 2)
-            g = lat.cell_of(float(b[0, 0]), float(b[0, 1]))
+            cx, cy = d["x"] + x0, d["y"] + y0
+            bx, by, _ = lat.board_turn(cx, cy, d["angle"])
+            g = lat.cell_of(float(bx), float(by))
             tx, ty = lat.cell_xy(*g)
-            off = ((b[0, 0] - tx - p / 2) / p, (b[0, 1] - ty - p / 2) / p)
-            dist = float(np.hypot(*off))
+            dist = float(np.hypot((bx - tx - p / 2) / p, (by - ty - p / 2) / p))
             if dist > self.DBOX_NEAR or g not in board or g in self.past.partial:
                 continue
-            ang = float(np.degrees(np.arctan2(b[1, 1] - b[0, 1], b[1, 0] - b[0, 0])))
-            ang = (ang + 45.0) % 90.0 - 45.0
             if g not in best or dist < best[g][0]:
-                best[g] = (dist, (float(off[0]), float(off[1]), ang))
+                best[g] = (dist, (float(cx), float(cy), (float(d["angle"]) + np.pi / 4) % (np.pi / 2) - np.pi / 4))
         for g, (_, r) in best.items():
             if self._blocked(lat, g, grow=0.3):
                 continue                                   # an arm over the tile: no reading
@@ -306,27 +297,49 @@ class MeepleMixin:
             if len(q) >= self.DBOX_TRUST:
                 self.dbox_med[g] = np.median(np.array(q), axis=0)
 
+    def _board_moved(self) -> None:
+        """The board moved in the picture or was rebuilt (relocation, resync, a small board's
+        refit that found it slid, the start tile squared up): the detector's readings of it
+        and the boxes meeples were measured in are dropped, and read anew.  A refit that only
+        re-estimates turn or pitch keeps them (they are in the camera frame); those are the
+        many: G 237-322 s refits 41 times, the lattice flipping between -0.8 and -6.0 deg."""
+        self.dbox.clear()
+        self.dbox_med.clear()
+        self.dbox_first.clear()
+        self.m_frames.clear()
+
+    @staticmethod
+    def _cam_box(lat: Lattice, g: tuple, r) -> TileBox:
+        """A camera-frame reading (x, y, angle rad) of the tile at cell g -> its TileBox in lattice lat."""
+        bx, by, turn = lat.board_turn(float(r[0]), float(r[1]), float(r[2]))
+        tx, ty = lat.cell_xy(*g)
+        return TileBox(float(bx) - tx - lat.pitch / 2, float(by) - ty - lat.pitch / 2, turn)
+
+    def _tile_box(self, g: tuple) -> TileBox | None:
+        """The detector's box tile g's meeples were last measured in, in the lattice in hand."""
+        r = self.m_frames.get(g)
+        return None if r is None or self.lat is None else self._cam_box(self.lat, g, r)
+
     def _box_crop(self, board: np.ndarray, lat: Lattice, g: tuple, inf: dict):
         """(meeple_det_box) Tile g cut in the detector's box -> (crop, art shift, template, TileBox)
         for the meeple pass; None when the cell has no trusted box (the lattice cell is used).
         The art is not aligned again inside the box: the shift is zero (the alignment only
         picks the template)."""
-        a = self.dbox_med.get(g)
-        if a is None:
+        r = self.dbox_med.get(g)
+        if r is None:
             return None
-        p = lat.pitch
+        box = self._cam_box(lat, g, r)
         tx, ty = lat.cell_xy(*g)
-        bx, by, ang = tx + p * (0.5 + float(a[0])), ty + p * (0.5 + float(a[1])), float(a[2])
-        crop = self.clf.crop_at(board, bx, by, p, ang)
+        crop = self.clf.crop_at(board, tx + lat.pitch / 2 + box.dx, ty + lat.pitch / 2 + box.dy, lat.pitch, box.angle)
         if crop is None:
             return None
         _, tpl = self._tile_fit(crop, inf, fresh=True)
-        return crop, np.array([0, 0]), tpl, TileBox(bx - tx - p / 2, by - ty - p / 2, ang)
+        return crop, np.array([0, 0]), tpl, box
 
     def _meeple_cam(self, g: tuple, u: float, v: float) -> list:
         """Camera pixel of (u, v) in tile g, in the frame its meeples were last measured in."""
-        fr = self.m_frames.get(g)
-        if fr is None or self.lat is None:
+        fr = self._tile_box(g)
+        if fr is None:
             return self._cam_point(g, u, v)
         return self._cam_xy(*from_tile(u, v, tile_frame(self.lat, g, fr), self.lat.pitch))
 
@@ -437,8 +450,8 @@ class MeepleMixin:
     def _board_tiles(self, g: tuple, u: float, v: float) -> tuple[float, float]:
         """Point (u, v) of tile g in board coordinates, in tiles (cell g's corner at g), by the
         frame its meeples were last measured in."""
-        fr = self.m_frames.get(g)
-        if fr is None or self.lat is None:
+        fr = self._tile_box(g)
+        if fr is None:
             return g[0] + u, g[1] + v
         p = self.lat.pitch
         a = np.radians(fr.angle)

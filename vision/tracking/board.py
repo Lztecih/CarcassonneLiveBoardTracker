@@ -661,6 +661,7 @@ class BoardMixin:
             if lat1 is not None:
                 self.angle = self.ref_angle = float(lat1.angle)
         self.lat = self._lattice(frame.shape)
+        self._board_moved()
         self.status = "stable"
         k0 = labels[start]["cand"]
         self.game = Game(cfg.players, names=cfg.names, seats=cfg.seats, start_rot=CANDS[k0][1])
