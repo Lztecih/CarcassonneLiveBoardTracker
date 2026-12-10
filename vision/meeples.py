@@ -57,6 +57,17 @@ SHADE_L = 200.0
 SHADE_GROW = 0.07                                  # tile widths (4 px at 60 px a tile)
 SHADE_MIN_CORE = 0.015                             # strict-yellow pixels the grown blob must hold (tile areas)
 SHADE_MIN_AREA = 0.05                              # the grown blob: yellow's usual minimum
+# A figure stands on its tile.  The colour mask is taken on the tile squares grown by 4 % (a figure
+# may lean over an edge), and that rim holds what lies between tiles: the dark seam, the cloth past a
+# tile's rounded corner.  For a figure of the cloth's own colour (blue on the blue cloth, see
+# cloth_coloured) those pass the colour test.  I 1420 s, cell (-4,5): a blue "figure" of 0.036-0.040 of
+# a tile, L 53-59, with 80-86 % of its pixels outside the tile, in the seam to the tile above and the
+# cloth past the corner beside it; no figure there.  Measured on C and I: of 44 000 looks of held blue
+# figures, 99 % have at most 19 % of their pixels outside their tile, and the 18 over half (all in I)
+# were seam blobs too (L 52-62, area 0.036-0.050); the 144 looks of unheld blue blobs over half outside
+# measure L 53-73, area 0.035-0.060.  A yellow figure does stand on a seam: C (2,4) 1447 s, a knight
+# with 44-54 % outside - yellow is not the cloth's colour and is never cut.
+OUTSIDE_MAX = 0.5                                  # (cut_outside) share of a blob's pixels outside its tile
 
 
 def paste(dst: np.ndarray, src: np.ndarray, a: int, b: int) -> None:
@@ -197,9 +208,12 @@ def _best_iou(mask: np.ndarray, poly: np.ndarray, angles: np.ndarray) -> float:
 
 
 class MeepleDetector:
-    def __init__(self, colours: list[str], lab: dict[str, tuple] | None = None, meeple_fixes: bool = False):
+    def __init__(self, colours: list[str], lab: dict[str, tuple] | None = None, meeple_fixes: bool = False,
+                 cut_outside: bool = False):
         self.colours = list(colours)
         self.meeple_fixes = meeple_fixes                  # tracker option: shaded yellow (_shaded), edge-cut gate
+        self.cut_outside = cut_outside                    # tracker option (meeple_det_box): see OUTSIDE_MAX
+        self.cut: list = []                               # last detect(): blobs refused for lying outside their tile
         self.lab = {c: np.array((lab or {}).get(c, DEFAULT_LAB[c]), np.float32) for c in self.colours}
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
@@ -369,9 +383,12 @@ class MeepleDetector:
             keep_all &= (((lab - self.table_lab) * wv) ** 2).sum(axis=2) >= 18.0 ** 2
         out: list[Meeple] = []
         self.near = []
+        self.cut = []
         tile_area = p * p
         frame = (lat, cells, x0, y0, keep_all, on_board, hsv)
         for colour in self.colours:
+            # (cut_outside) only a colour the cloth itself passes for has its blobs judged by where they lie
+            self._cutting = self.cut_outside and self.cloth_coloured(colour, self.table_lab)
             raw = self._mask(lab, colour, hsv) & on_board
             mask = _clean(raw, gate)
             n, lbl, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -433,6 +450,11 @@ class MeepleDetector:
             u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
             v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
             pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
+        if getattr(self, "_cutting", False):
+            outside = float(np.mean((pts_uv < 0.0).any(axis=1) | (pts_uv > 1.0).any(axis=1)))
+            if outside > OUTSIDE_MAX:                     # mostly seam or cloth beside the tile, not a figure on it
+                self.cut.append((cell, colour, float(area), round(u, 3), round(v, 3), round(outside, 3)))
+                return None
         mg = int(0.12 * p)
         pa, pb = max(bx - mg, 0), max(by - mg, 0)
         pc, pd = min(bx + bw + mg, lbl.shape[1]), min(by + bh + mg, lbl.shape[0])

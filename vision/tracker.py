@@ -139,7 +139,8 @@ class TrackerConfig:
                                                          # size) instead of the lattice cell; tiles with no trusted box
                                                          # and partly shown ones keep the lattice (MeepleMixin._det_boxes);
                                                          # a figure of the cloth's own colour is then never read "lying"
-                                                         # (MeepleMixin._table_coloured)
+                                                         # (MeepleMixin._table_coloured); and a blob mostly outside its
+                                                         # tile is no figure (MeepleDetector cut_outside, OUTSIDE_MAX)
     refuse_orange_figures: bool = False                  # a yellow figure as orange as the flat discs broadcast graphics draw
                                                          # over the board is never placed (MeepleMixin._meeples, orange_disc)
     reorder_keeps_claims: bool = False                   # re-deciding who laid the tiles drops an inferred claim only on a
@@ -168,7 +169,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def __init__(self, cfg: TrackerConfig):
         self.cfg = cfg
         self.clf = TileClassifier(cfg.editions, cnn=cfg.cnn)
-        self.det = MeepleDetector(cfg.players, meeple_fixes=cfg.meeple_fixes)
+        self.det = MeepleDetector(cfg.players, meeple_fixes=cfg.meeple_fixes, cut_outside=cfg.meeple_det_box)
         self.game: Game | None = None
         # lattice: pinned to the start tile
         self.pitch = 0.0
