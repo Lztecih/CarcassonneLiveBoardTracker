@@ -66,6 +66,50 @@ def paste(dst: np.ndarray, src: np.ndarray, a: int, b: int) -> None:
         dst[ya:yb, xa:xb] = src[ya - b:yb - b, xa - a:xb - a]
 
 
+def tile_frame(lat: Lattice, cell: tuple[int, int], off: tuple) -> tuple[float, float, float, float]:
+    """Centre (board px) and turn (cos, sin of the tile's x-axis in the board frame) of the
+    tile at `cell` placed by `off`: (dx, dy) = shift of the whole square off its lattice cell
+    (no turn), or (dx, dy, angle_deg) = shift of its centre off the cell centre and turn
+    (meeple_det_box: the tile detector's box)."""
+    tx, ty = lat.cell_xy(*cell)
+    h = lat.pitch / 2
+    if len(off) < 3:
+        return tx + off[0] + h, ty + off[1] + h, 1.0, 0.0
+    a = np.radians(off[2])
+    return tx + off[0] + h, ty + off[1] + h, float(np.cos(a)), float(np.sin(a))
+
+
+def to_tile(x, y, frame: tuple, p: float):
+    """Board point(s) -> (u, v) in the tile given by frame (cx, cy, cos, sin): u along its x-axis,
+    v along its y-axis, (0.5, 0.5) at its centre, one unit per tile."""
+    cx, cy, c, s = frame
+    X, Y = x - cx, y - cy
+    return (X * c + Y * s) / p + 0.5, (-X * s + Y * c) / p + 0.5
+
+
+def paste_turned(dst: np.ndarray, src: np.ndarray, cx: float, cy: float, c: float, s: float, scale: float) -> None:
+    """dst = src turned by (c, s) and scaled, centred on (cx, cy) of dst; only the pixels the turned
+    square covers are written (src pixel centres at index + 0.5)."""
+    h, w = src.shape[:2]
+    A = np.array([[c * scale, -s * scale, 0.0], [s * scale, c * scale, 0.0]], np.float64)
+    A[:, 2] = np.array([cx, cy]) - A[:, :2] @ np.array([w / 2.0, h / 2.0])
+    corners = np.array([[0, 0, 1], [w, 0, 1], [0, h, 1], [w, h, 1]], np.float64) @ A.T
+    xa, ya = int(np.floor(corners[:, 0].min())), int(np.floor(corners[:, 1].min()))
+    xb, yb = int(np.ceil(corners[:, 0].max())), int(np.ceil(corners[:, 1].max()))
+    xa, ya, xb, yb = max(xa, 0), max(ya, 0), min(xb, dst.shape[1]), min(yb, dst.shape[0])
+    if xa >= xb or ya >= yb:
+        return
+    B = A.copy()
+    B[:, 2] -= (xa, ya)
+    # dst pixel centre (x + 0.5) <- src pixel centre: shift by half a pixel on both sides
+    B[:, 2] += B[:, :2] @ np.array([0.5, 0.5]) - 0.5
+    size = (xb - xa, yb - ya)
+    out = cv2.warpAffine(src.astype(np.uint8), B, size, flags=cv2.INTER_NEAREST, borderValue=0)
+    valid = cv2.warpAffine(np.ones((h, w), np.uint8), B, size, flags=cv2.INTER_NEAREST, borderValue=0) > 0
+    sub = dst[ya:yb, xa:xb]
+    sub[valid] = out[valid]
+
+
 def _clean(mask: np.ndarray, gate: np.ndarray | None) -> np.ndarray:
     """A colour mask gated by `differs` (None: no gate), opened and closed (specks, pinholes)."""
     if gate is not None:
@@ -224,7 +268,8 @@ class MeepleDetector:
 
     def detect(self, board_bgr: np.ndarray, lat: Lattice, cells: dict[tuple[int, int], tuple[float, float]],
                differs: dict[tuple[int, int], np.ndarray] | None = None) -> list[Meeple]:
-        """cells: lattice cell -> (dx, dy) fine offset of that tile in board pixels (0,0 if unknown).
+        """cells: lattice cell -> (dx, dy) fine offset of that tile in board pixels (0,0 if unknown),
+        or (dx, dy, angle_deg): offset of its centre and its turn (meeple_det_box, see tile_frame).
 
         differs: optional per-cell boolean image (any size, covering exactly the tile)
         marking where the camera does NOT look like the tile's own artwork.  A meeple
@@ -249,10 +294,21 @@ class MeepleDetector:
             for (i, j), d in differs.items():
                 if (i, j) not in cells:
                     continue
-                dx, dy = cells[(i, j)]
+                off = cells[(i, j)]
+                side = int(round(p))
+                if len(off) > 2:                          # (meeple_det_box) a turned tile: its gate turned with it
+                    fx, fy, c_, s_ = tile_frame(lat, (i, j), off)
+                    big = cv2.dilate(cv2.resize(d.astype(np.uint8), (side, side), interpolation=cv2.INTER_NEAREST),
+                                     np.ones((3, 3), np.uint8))
+                    r_ = 0.5 * p * (abs(c_) + abs(s_))
+                    inside = fx - r_ - x0 >= 0 and fy - r_ - y0 >= 0 and fx + r_ - x0 <= gate.shape[1] \
+                        and fy + r_ - y0 <= gate.shape[0]
+                    if inside or self.meeple_fixes:
+                        paste_turned(gate, big, fx - x0, fy - y0, c_, s_, p / side)
+                    continue
+                dx, dy = off
                 cx, cy = lat.cell_xy(i, j)
                 a, b = int(round(cx + dx - x0)), int(round(cy + dy - y0))
-                side = int(round(p))
                 inside = a >= 0 and b >= 0 and a + side <= gate.shape[1] and b + side <= gate.shape[0]
                 if not inside and not self.meeple_fixes:
                     continue
@@ -264,10 +320,17 @@ class MeepleDetector:
         # only pixels on (slightly grown) tile cells can be meeples - keeps table cloth,
         # score markers and sleeves out
         on_board = np.zeros(lab.shape[:2], np.uint8)
-        for (i, j), (dx, dy) in cells.items():
+        for (i, j), off in cells.items():
+            g = int(0.04 * p)
+            if len(off) > 2:                              # (meeple_det_box) the turned square, grown alike
+                fx, fy, c_, s_ = tile_frame(lat, (i, j), off)
+                h_ = p / 2 + g
+                sq = np.array([[-h_, -h_], [h_, -h_], [h_, h_], [-h_, h_]]) @ np.array([[c_, s_], [-s_, c_]])
+                cv2.fillConvexPoly(on_board, np.round(sq + (fx - x0, fy - y0)).astype(np.int32), 1)
+                continue
+            dx, dy = off
             cx, cy = lat.cell_xy(i, j)
             a, b = int(round(cx + dx - x0)), int(round(cy + dy - y0))
-            g = int(0.04 * p)
             on_board[max(b - g, 0):b + int(p) + g, max(a - g, 0):a + int(p) + g] = 1
 
         keep_all = on_board.astype(bool)
@@ -327,12 +390,19 @@ class MeepleDetector:
         cell = self._owner(cx, cy, lat, cells)
         if cell is None:
             return None
-        dx, dy = cells[cell]
-        tx, ty = lat.cell_xy(*cell)
-        u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
-        v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
         ys, xs = np.nonzero(lbl[by:by + bh, bx:bx + bw] == k)
-        pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
+        if len(cells[cell]) > 2:                          # (meeple_det_box) in the turned tile's own frame
+            fr = tile_frame(lat, cell, cells[cell])
+            u, v = to_tile(cx, cy, fr, p)
+            u, v = float(np.clip(u, 0.0, 1.0)), float(np.clip(v, 0.0, 1.0))
+            pu, pv = to_tile(xs + bx + x0, ys + by + y0, fr, p)
+            pts_uv = np.stack([pu, pv], 1).astype(np.float32)
+        else:
+            dx, dy = cells[cell]
+            tx, ty = lat.cell_xy(*cell)
+            u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
+            v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
+            pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
         mg = int(0.12 * p)
         pa, pb = max(bx - mg, 0), max(by - mg, 0)
         pc, pd = min(bx + bw + mg, lbl.shape[1]), min(by + bh + mg, lbl.shape[0])
@@ -378,10 +448,14 @@ class MeepleDetector:
             for j in (j0 - 1, j0, j0 + 1):
                 if (i, j) not in cells:
                     continue
-                dx, dy = cells[(i, j)]
-                tx, ty = lat.cell_xy(i, j)
-                # distance from the blob centre to the tile centre, in tiles (Chebyshev)
-                d = max(abs(cx - (tx + dx + lat.pitch / 2)), abs(cy - (ty + dy + lat.pitch / 2))) / lat.pitch
+                if len(cells[(i, j)]) > 2:                # (meeple_det_box) measured in the turned tile's frame
+                    u, v = to_tile(cx, cy, tile_frame(lat, (i, j), cells[(i, j)]), lat.pitch)
+                    d = max(abs(u - 0.5), abs(v - 0.5))
+                else:
+                    dx, dy = cells[(i, j)]
+                    tx, ty = lat.cell_xy(i, j)
+                    # distance from the blob centre to the tile centre, in tiles (Chebyshev)
+                    d = max(abs(cx - (tx + dx + lat.pitch / 2)), abs(cy - (ty + dy + lat.pitch / 2))) / lat.pitch
                 if d < bd:
                     best, bd = (i, j), d
         return best if bd <= 0.62 else None

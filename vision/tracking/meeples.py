@@ -1,6 +1,7 @@
 """Meeples: seeing them, which feature they claim, and correcting that later."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 from carcassonne.engine import Game
@@ -9,6 +10,7 @@ from .. import turn_order
 from ..classify import PAD, S
 from ..features import claim
 from ..grid import Lattice
+from ..meeples import tile_frame
 from ..templates import TILES
 
 
@@ -36,6 +38,8 @@ class MeepleMixin:
         px = lat.pitch / S
         cells, differs, hidden = {}, {}, set()
         unlike = {}                                        # set aside only for looking unlike their art (logging)
+        if cfg.meeple_det_box:
+            self._det_boxes(lat)
         for g, inf in self.info.items():
             if g not in game.board:
                 continue
@@ -46,7 +50,17 @@ class MeepleMixin:
                 hidden.add(g)
                 continue
             part = cfg.meeple_fixes and g in self.past.partial
-            sh, tpl = self._tile_fit(crop, inf, fresh=cfg.meeple_fixes and not part)
+            box = self._box_crop(board, lat, g, inf) if cfg.meeple_det_box and not part else None
+            if box is not None:                            # (meeple_det_box) the tile detector's box
+                crop, sh, tpl, frame = box
+            else:
+                sh, tpl = self._tile_fit(crop, inf, fresh=cfg.meeple_fixes and not part)
+                frame = None
+            if cfg.meeple_det_box:
+                if frame is None:
+                    self.m_frames.pop(g, None)
+                else:
+                    self.m_frames[g] = frame
             res = self.clf.residual(crop, inf["cand"], sh, tpl=tpl)
             d = res > 20
             seen = self._seen_part(lat, g, sh) if part else None
@@ -55,11 +69,12 @@ class MeepleMixin:
             if self._blocked(lat, g, grow=0.3):
                 hidden.add(g)                              # arm over the tile: no evidence either way
                 continue
+            off = frame if frame is not None else (float(sh[0]) * px, float(sh[1]) * px)
             if unlike_art(res, seen, cfg.occluded_fraction):
                 hidden.add(g)
-                unlike[g] = ((float(sh[0]) * px, float(sh[1]) * px), d)
+                unlike[g] = (off, d)
                 continue
-            cells[g] = (float(sh[0]) * px, float(sh[1]) * px)
+            cells[g] = off
             # (meeple_fixes) what the picture does not show of a tile cannot be a meeple
             differs[g] = d if seen is None else d & seen
         self.det.table_lab = self.table_lab
@@ -209,6 +224,117 @@ class MeepleMixin:
         dx, dy, _, tpl = self.clf.align(crop, inf["cand"])
         return np.array([dx, dy]), tpl
 
+    # ------------------------------------------------------------------ meeple_det_box
+    # The tile's frame for its meeples from the trained tile detector's box (its centre and
+    # turn) instead of the lattice cell.  Tiles do not move once laid, so the boxes are read
+    # from one detector pass over the play area, kept per cell and pooled (median of the last
+    # DBOX_POOL readings); a cell is read often while its tile is new and seldom after.
+
+    DBOX_POOL = 5                                          # readings pooled per cell (median)
+    DBOX_TRUST = 3                                         # readings a cell needs before its box is used
+    DBOX_NEW = 120.0                                       # seconds a tile counts as new (read on every look)
+    DBOX_FAST = 0.0
+    DBOX_SLOW = 30.0                                       # otherwise the play area is read this seldom
+    DBOX_NEAR = 0.3                                        # detection centre within this many tiles of the cell centre
+
+    def _det_boxes(self, lat: Lattice) -> None:
+        """(meeple_det_box) Keep self.dbox: cell -> recent detector readings (dx, dy, angle):
+        centre off the lattice cell centre (tiles) and turn in the board frame (deg)."""
+        if not hasattr(self, "dbox"):
+            self.dbox, self.dbox_first, self.dbox_t, self.dbox_tl = {}, {}, -1e9, 0
+        for e in self.timeline[self.dbox_tl:]:
+            if e["ev"] == "relocate":                      # the board was moved (or rebuilt): read it anew
+                self.dbox.clear()
+                self.dbox_first.clear()
+        self.dbox_tl = len(self.timeline)
+        # a tile is read from the moment it is a candidate (pending): its meeple is usually
+        # confirmed within 0.2-3 s of the tile itself, too soon for readings begun only then
+        board = set(self.game.board) | set(self.pending)
+        for g in board:
+            self.dbox_first.setdefault(g, self.t)
+        hungry = any(len(self.dbox.get(g, ())) < self.DBOX_POOL and self.t - self.dbox_first[g] <= self.DBOX_NEW
+                     for g in board if g not in self.past.partial)
+        if self.t - self.dbox_t < (self.DBOX_FAST if hungry else self.DBOX_SLOW):
+            return
+        self.dbox_t = self.t
+        frame = getattr(self, "_frame", None)
+        if frame is None:
+            return
+        H, W = frame.shape[:2]
+        x0, y0, x1, y1 = self.past.ext or self.cfg.roi or (0, 0, W, H)
+        x0, y0, x1, y1 = max(int(x0), 0), max(int(y0), 0), min(int(x1), W), min(int(y1), H)
+        self._tick("meeples")
+        dets = self._detector().det.detect(frame[y0:y1, x0:x1], 0.5)
+        self._tick("meeple_det")
+        p = lat.pitch
+        best = {}
+        for d in dets:
+            if not 0.85 <= d["size"] / p <= 1.25:
+                continue
+            c = np.array([[[d["x"] + x0, d["y"] + y0],
+                           [d["x"] + x0 + np.cos(d["angle"]) * p / 2, d["y"] + y0 + np.sin(d["angle"]) * p / 2]]], np.float32)
+            b = cv2.transform(c, lat.M).reshape(2, 2)
+            g = lat.cell_of(float(b[0, 0]), float(b[0, 1]))
+            tx, ty = lat.cell_xy(*g)
+            off = ((b[0, 0] - tx - p / 2) / p, (b[0, 1] - ty - p / 2) / p)
+            dist = float(np.hypot(*off))
+            if dist > self.DBOX_NEAR or g not in board or g in self.past.partial:
+                continue
+            ang = float(np.degrees(np.arctan2(b[1, 1] - b[0, 1], b[1, 0] - b[0, 0])))
+            ang = (ang + 45.0) % 90.0 - 45.0
+            if g not in best or dist < best[g][0]:
+                best[g] = (dist, (float(off[0]), float(off[1]), ang))
+        for g, (_, r) in best.items():
+            if self._blocked(lat, g, grow=0.3):
+                continue                                   # an arm over the tile: no reading
+            q = self.dbox.setdefault(g, [])
+            q.append(r)
+            del q[:-self.DBOX_POOL]
+
+    def _det_frame(self, lat: Lattice, g: tuple) -> tuple | None:
+        """(meeple_det_box) Pooled detector box of cell g in the board frame: (cx, cy, angle_deg), or None."""
+        q = getattr(self, "dbox", {}).get(g)
+        if not q or len(q) < self.DBOX_TRUST:
+            return None
+        a = np.median(np.array(q), axis=0)
+        tx, ty = lat.cell_xy(*g)
+        return tx + lat.pitch * (0.5 + float(a[0])), ty + lat.pitch * (0.5 + float(a[1])), float(a[2])
+
+    def _box_crop(self, board: np.ndarray, lat: Lattice, g: tuple, inf: dict):
+        """(meeple_det_box) Tile g cut in the detector's box -> (crop, art shift, template, frame)
+        with frame = (dx, dy, angle_deg): the tile's centre off its cell centre (board px, the art
+        shift included when cfg.meeple_det_fit) and its turn, for MeepleDetector.detect; None
+        when the cell has no trusted box (the grid path is used)."""
+        fr = self._det_frame(lat, g)
+        if fr is None:
+            return None
+        bx, by, ang = fr
+        crop = self.clf.crop_at(board, bx, by, lat.pitch, ang)
+        if crop is None:
+            return None
+        sh, tpl = self._tile_fit(crop, inf, fresh=True)
+        if not self.cfg.meeple_det_fit:
+            sh = np.array([0, 0])
+        px = lat.pitch / S
+        a = np.radians(ang)
+        c, s = np.cos(a), np.sin(a)
+        ex, ey = float(sh[0]) * px, float(sh[1]) * px      # art shift, along the box's own axes
+        tx, ty = lat.cell_xy(*g)
+        cx, cy = bx + c * ex - s * ey, by + s * ex + c * ey
+        return crop, sh, tpl, (cx - tx - lat.pitch / 2, cy - ty - lat.pitch / 2, ang)
+
+    def _meeple_cam(self, g: tuple, u: float, v: float) -> list:
+        """Camera pixel of (u, v) in tile g, in the frame its meeples were last measured in."""
+        fr = getattr(self, "m_frames", {}).get(g) if self.cfg.meeple_det_box else None
+        if fr is None or self.lat is None:
+            return self._cam_point(g, u, v)
+        cx, cy, c, s = tile_frame(self.lat, g, fr)
+        p = self.lat.pitch
+        x = cx + ((u - 0.5) * c - (v - 0.5) * s) * p
+        y = cy + ((u - 0.5) * s + (v - 0.5) * c) * p
+        q = self.lat.to_camera(np.array([[x, y]]))[0]
+        return [round(float(q[0]), 1), round(float(q[1]), 1)]
+
     def _seen_part(self, lat: Lattice, g: tuple, sh: np.ndarray) -> np.ndarray:
         """SxS: the pixels of tile g (its art window at shift sh) that the picture shows on this
         look (read_partial's visible mask: not off the picture, not under a graphic)."""
@@ -307,9 +433,27 @@ class MeepleMixin:
             uv = self.m_uv.get(k2)
             if uv is None:
                 continue
+            if self.cfg.meeple_det_box and self.lat is not None:
+                # (meeple_det_box) both points on the board, each through its own tile's frame
+                a = self._board_tiles((x, y), u, v)
+                b = self._board_tiles(k2[:2], uv[0], uv[1])
+                if np.hypot(a[0] - b[0], a[1] - b[1]) < 0.45:
+                    return k2
+                continue
             if np.hypot(mp["x"] + uv[0] - (x + u), mp["y"] + uv[1] - (y + v)) < 0.45:
                 return k2
         return None
+
+    def _board_tiles(self, g: tuple, u: float, v: float) -> tuple[float, float]:
+        """(meeple_det_box) Point (u, v) of tile g in board coordinates, in tiles (cell g's corner at g)."""
+        fr = getattr(self, "m_frames", {}).get(g)
+        if fr is None:
+            return g[0] + u, g[1] + v
+        p = self.lat.pitch
+        a = np.radians(fr[2])
+        c, s = np.cos(a), np.sin(a)
+        return (g[0] + 0.5 + fr[0] / p + (u - 0.5) * c - (v - 0.5) * s,
+                g[1] + 0.5 + fr[1] / p + (u - 0.5) * s + (v - 0.5) * c)
 
     def _cnn_pose(self, colour: str | None) -> bool:
         """Is this colour's pose read by the CNN (cfg.meeple_cnn, cfg.meeple_cnn_colours)?"""
@@ -452,9 +596,11 @@ class MeepleMixin:
         self.timeline.append({"t": self.t, "ev": "meeple", "x": x, "y": y, "player": colour, "feature": fid, "retro": retro,
                               "ftype": ftype, "u": round(u, 2), "v": round(v, 2), "lying": lying_votes, "pose": lying,
                               "pose_scores": [None if s_ is None else round(s_, 3) for s_ in q.get("pose", [])],
-                              "first": q.get("t0", self.t), "cam": self._cam_point((x, y), u, v),
+                              "first": q.get("t0", self.t), "cam": self._meeple_cam((x, y), u, v),
                               "pts": [[round(float(a), 3), round(float(b), 3)] for a, b in fp],
                               "type": tile["type"], "rot": tile["rot"]})
+        if self.cfg.meeple_det_box:                        # which frame the last look measured it in
+            self.timeline[-1]["frame"] = "box" if (x, y) in self.m_frames else "grid"
         self.dirty = True
 
     def _firm_evidence(self, key: tuple) -> None:
@@ -524,10 +670,29 @@ class MeepleMixin:
         if self._cnn_pose(colour):                         # looks are the CNN's P(lying)
             return True if med > self.cfg.meeple_cnn_lying else False if med < self.cfg.meeple_cnn_standing else None
         if med > self.cfg.pose_lying_above:
-            return True
+            return None if self._table_coloured(colour) else True
         if med < self.cfg.pose_standing_below:
             return False
         return None
+
+    def _table_coloured(self, colour: str | None) -> bool:
+        """(meeple_det_box) Does the table cloth look at least as much like this meeple colour as
+        the meeple itself (by the score its outline is cut with, MeepleDetector._figure_score)?
+        A blue figure on these games' blue cloth does.  Where such a figure meets the table its
+        outline is the cloth's, and a knight at a tile's outer edge then looks like a lying
+        figure.  Measured in the tile's own box more of those looks pass the cut-off test
+        (MeepleDetector.silhouette): on G, H, B, D "lying" was read for 5 blue knights (and for
+        3 late ones) and for 3 blue farmers, each of those already a farmer by its footprint.
+        So the silhouette of such a colour can say "standing" but not "lying"."""
+        table = getattr(self, "table_lab", None)
+        if not self.cfg.meeple_det_box or colour is None or table is None or self._cnn_pose(colour):
+            return False
+        own = self.det.lab.get(colour)
+        if own is None:
+            return False
+        lab = np.clip(np.array([[table, own]], np.float32), 0, 255).astype(np.uint8)
+        sc = self.det._figure_score(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), colour)
+        return bool(sc[0, 0] >= sc[0, 1])
 
     def _refine_meeple(self, key: tuple, m, board: np.ndarray) -> None:
         """More looks at a meeple just placed: the first is often taken while the hand
@@ -572,7 +737,7 @@ class MeepleMixin:
         vals = late if len(late) >= 2 else []
         self.timeline.append({"t": self.t, "ev": "pose", "x": key[0], "y": key[1], "player": key[2],
                               "pose": foot["lying"], "score": round(float(np.median(vals)), 3) if vals else None,
-                              "n": len(vals), "cam": self._cam_point((key[0], key[1]), foot["u"], foot["v"])})
+                              "n": len(vals), "cam": self._meeple_cam((key[0], key[1]), foot["u"], foot["v"])})
         self._decide_feature(key, foot)
 
     def _late_pose(self, key: tuple, m, board: np.ndarray, foot: dict) -> None:
@@ -603,7 +768,7 @@ class MeepleMixin:
         pose = self._pose_of(after, key[2])
         self.timeline.append({"t": self.t, "ev": "pose", "x": key[0], "y": key[1], "player": key[2], "late": True,
                               "pose": pose, "score": round(float(np.median(after)), 3), "n": len(after),
-                              "cam": self._cam_point((key[0], key[1]), foot["u"], foot["v"])})
+                              "cam": self._meeple_cam((key[0], key[1]), foot["u"], foot["v"])})
         if pose is False:
             foot["lying"] = False
             self._decide_feature(key, foot, late=True)

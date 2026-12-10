@@ -24,6 +24,9 @@ In `video` and `camera` modes the server also takes the tracker options of
 - `--feature-fixes` which feature a meeple claims: never one that already holds a meeple,
   and a pose that could not be read when the feature was decided is read again later (off
   by default; see "Which feature a meeple claims").
+- `--meeple-det-box` measure a tile's meeples in the tile detector's box of that tile (its
+  centre and turn) instead of the lattice cell (off by default; see "Meeples measured on
+  the tile itself").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -35,6 +38,9 @@ In `video` and `camera` modes the server also takes the tracker options of
   beside what the system read, at the same cell size, plus a side panel with the 24 tile
   types left in the bag, scores as `banked (projected)` and meeples in hand. A `?` flag
   marks tiles the system is unsure of. `G` toggles a grid on the camera.
+  With `--meeple-det-box` the camera also shows the square each tile's meeples are
+  measured in (orange: the detector's box, white: the lattice cell) and the meeples found
+  on the last look (magenta).
   The newest tile is drawn with a dashed outline and a TENTATIVE tag until its turn is
   really over (players often try a spot and move the tile); points it would score show as
   `+N pending` next to the player's score and are banked when it is confirmed. A banner
@@ -333,6 +339,112 @@ Limits:
   from a figure being picked up. These are the figures that could not be read at first.
 - A figure near the top or bottom of the picture is never read for its pose, early or late
   (G turn 42 is one; the rule decided it).
+
+### Meeples measured on the tile itself (`--meeple-det-box`)
+
+A tile's meeples used to be measured in its lattice cell, shifted by up to 0.16 tile to fit
+the tile's art. The tile itself lies a little off that square: for 48 meeples of G and H
+the tile detector's box is 0.03 tile off the bare cell in the median (0.18 at most) and
+turned by 1.0 degree (6.2 at most). With this option the square is the detector's box.
+
+![The square each tile's meeples are measured in](img/meeple_boxes.jpg)
+
+*The dashboard's camera view with the option on: orange is the detector's box of each tile,
+magenta a meeple found on the last look. A tile still measured in its lattice cell is drawn
+white.*
+
+- **Where the box comes from.** One pass of the tile detector over the play area gives a
+  centre and a turn for every tile; the size stays the lattice pitch. Tiles do not move
+  once laid, so the readings are pooled per cell: the median of the last 5, used from 3 on.
+  The pass runs on every look while a tile is new (a candidate, or laid for under 120 s and
+  with fewer than 5 readings), then every 30 s. All readings are dropped when the board is
+  moved. It adds 10 to 30 s to a game.
+- **What is measured in it.** The tile is cut out in its box and compared with its art
+  there. Where a figure stands on the tile, its outline over the tile's features, and which
+  of two tiles a figure between them belongs to are all taken in the box. The fit to the
+  art is not put on top: tried on G, it pulled a box that fitted well 0.13 to 0.23 tile off
+  and the road figure of G turn 71 was lost.
+- **What stays on the lattice cell.** A tile partly shown on that look, and a tile with
+  fewer than 3 readings. Of 108 meeples placed on G, H, B and D, 105 were measured in the
+  box. The other 3 are two tiles cut by the picture's edge and one figure seen 0.25 s after
+  its tile.
+- **A figure of the cloth's colour cannot be read "lying".** A figure hanging over the
+  edge of the board gives no pose, because its outline is cut there. In the box more looks
+  pass that test, and blue knights standing at a tile's outer edge, against the blue cloth,
+  were then read as lying: 1 on G (a knight by the key), 4 on B and D and 2 on I. On G, B
+  and D each was a farmer for 44 s to 4.5 minutes, until its city was finished and the
+  tracker put it back. Three blue figures on fields were read "lying" too (one is a farmer
+  by the key of G, B and D have no turn list), but all three were on the field by where
+  they stood. So when the cloth scores at least as high as the meeple's own colour in the
+  outline cut, "lying" counts as no answer and "standing" still counts. On these games
+  that is blue only.
+
+Measured with `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4
+--meeple-fixes --feature-fixes`, before -> after adding `--meeple-det-box`. The final score
+is the live tracker's, yellow-blue:
+
+| Game | Tiles read (of 72), wrong | Whole moves, decoded (of 71) | Final score (true) |
+|---|---|---|---|
+| G | 72, 0 -> 72, 0 | 68 -> 68 | 75-102 -> 75-102 (75-104) |
+| H | 72, 0 -> 72, 0 | 71 -> 71 | 121-79 -> 121-79 (123-79) |
+| I | 72, 0 -> 72, 0 | 69 -> 70 | 103-92 -> 103-96 (107-96) |
+| B | 72, 0 -> 72, 0 | no turn list | 103-95 -> 103-95 (99-83) |
+| D | 72, 0 -> 72, 0 | no turn list | 117-79 -> 117-79 (111-84) |
+
+Meeples that stay on the board, G, H and I together (37 of each colour in the keys):
+
+| | Right | Wrong feature | Not found | Extra |
+|---|---|---|---|---|
+| Blue, before -> after | 35 -> 36 | 1 -> 0 | 1 -> 1 | 1 -> 1 |
+| Yellow, before -> after | 37 -> 37 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+
+**The box by itself does not make the move log better; the "lying" rule gains one move.**
+
+- On G, H, B and D no whole move, tile or final score changes.
+- **Game I turn 4**, a blue knight, is now right: 69 -> 70 of 71, and blue's final score
+  goes from 92 to the true 96. The lattice path had put it on the city, read it "lying"
+  (-0.058) four seconds later and made it a farmer. That is the same misreading, and the
+  rule stops it; the box has no part in it.
+- Where a figure stands is measured as well as before, not better. Against the key
+  positions the error is 0.058 -> 0.057 tile in the median and 0.168 -> 0.177 at the 90th
+  percentile on G and H (28 figures), and 0.073 -> 0.073 and 0.211 -> 0.292 on I (22
+  figures). The lattice cell with its fit to the art was already that close.
+
+The option is in the settings used because the tile as the detector found it is the
+sounder square to measure in, and the squares now sit on the tiles; the box is not there
+for a gain in the numbers.
+
+Four moves are still wrong: the unseen knight of G (turns 64 and 66) and two claims made
+and taken back on the spot (G 54, I 55).
+
+What differs from the lattice path on G, H, B and D (the moves the engine ends up with are
+the same on G, B and D):
+
+- **G turn 62**, a blue farmer: read "standing" on the first looks and put on the road for
+  3 s, then on the field. Before, it had no pose and was a farmer from the start.
+- **H turn 54**, blue: on the road from the first look. Before, field first and road 3 s
+  later.
+- **Timing**: the road figure of G turn 71 is found 12 s later and a blue knight of D 13 s
+  later; a yellow monk of D is found 5 s earlier.
+- **H, 312 s: a broadcast graphic is taken for a meeple.** A round orange mark drawn over
+  a tile's corner passes as a yellow knight and stays in the game for two minutes, until it
+  is dropped as not seen again. The lattice path takes another mark of the same graphic for
+  a farmer for 6 s, with or without the option. Nothing guards against drawn graphics.
+- With the option off, game G is the same event for event.
+
+Limits:
+
+- The one move gained is on game I and comes from the "lying" rule, not from the box. The
+  rule has no number to tune and was worked out on the five knights of G, B and D. But
+  game I had been run once with the box before the rule existed (69 of 71, with the knights
+  of turns 4 and 34 misread), so its second look is not a clean held-out result.
+- The "lying" rule rests on 10 blue readings (7 of knights, 3 of figures on fields) from
+  one broadcast with one cloth. On a cloth of another colour it does nothing.
+- A box is trusted as it is: there is no check that it is right for a tile cut by the
+  picture's edge but not counted as partly shown, and a tile held in a hand is kept out
+  only by the arm test and by the box having to lie within 0.3 tile of a cell.
+- A single tile nudged out of place is followed only through the 30 s re-read and the
+  median of 5.
 
 `vision.run_video --save DIR` rewrites `DIR/state.json` and a keyframe picture at every
 turn cut; `--resume DIR` starts from that game and re-finds and checks the board first.

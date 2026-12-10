@@ -20,18 +20,22 @@ answer keys made by hand:
 |---|---|---|---|---|
 | Tiles read, of 72 | 72 | 72 | 72 | 216 of 216 |
 | Tiles read wrong | 0 | 0 | 0 | 0 |
-| Whole moves right, of 71 | 68 | 71 | 69 | **208 of 213 (98 %)** |
+| Whole moves right, of 71 | 68 | 71 | 70 | **209 of 213 (98 %)** |
 
 A whole move counts only if the tile, its cell and rotation, the player and the meeple
-decision are all right. The player is right on all 213 moves. All 5 moves missed are
-meeple decisions, 4 of them about blue meeples (see [Limits](#limits)).
+decision are all right. The player is right on all 213 moves. All 4 moves missed are
+meeple decisions, 3 of them about blue meeples (see [Limits](#limits)).
 
 G and H were used to build the system. Game I was kept out of tuning and run once per
 change, with one exception: `--meeple-fixes` repairs a fault that was tracked down on game
-I's turn 54, so that one move is not a held-out result. The latest change
-(`--feature-fixes`) was worked out on G and H and gained one move on each; game I stayed
-at 69.
-Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes`,
+I's turn 54, so that one move is not a held-out result. `--feature-fixes` was worked out
+on G and H and gained one move on each; game I stayed
+at 69. `--meeple-det-box` measures meeples on each tile as the detector found it, which
+by itself changed no move. With it a blue figure is no longer read "lying" against the
+blue cloth, a rule worked out on G, B and D, and that put right the blue knight of game I's
+turn 4 (69 to 70). Game I had been run once with the option before the rule was added, so
+this move is not a clean held-out result either.
+Settings: `--clock placer --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes --meeple-det-box`,
 then `vision.decode_moves`. Every number, and what went wrong on the way, is in
 [guide/results.md](guide/results.md) and [guide/usage.md](guide/usage.md).
 
@@ -47,8 +51,9 @@ then `vision.decode_moves`. Every number, and what went wrong on the way, is in
   rotation: template matching blended with a small CNN (198k parameters). The rules then
   throw out readings that cannot be (edges must match, the box holds a fixed number of
   each tile).
-- **Find the meeples** by colour. Where one stands, and whether it stands or lies, says
-  which road, city, monastery or field it claims.
+- **Find the meeples** by colour, on each tile as the detector found it. Where one stands
+  on its tile, and whether it stands or lies, says which road, city, monastery or field it
+  claims.
 - **Close the move** when the turn changes. A chess clock beside the board, if there is
   one, says whose turn it is. `vision.decode_moves` then solves the finished game as a
   whole and fills in what was not seen.
@@ -98,8 +103,10 @@ your own video, and the trained classifier and detector are skipped until you tr
 - A tile that is never wholly in the picture is read only with `--read-partial` (two each in
   games G and H). A meeple on its visible part is found with `--meeple-fixes`; one on its
   hidden part cannot be seen at all (a knight in game G, which costs two moves).
-- **Blue meeples are still the weak spot.** Of the 5 wrong meeple decisions, 4 are blue,
-  and the one meeple that was seen but put on the wrong feature is blue (game I). Whether
+- **Blue meeples are still the weak spot.** Of the 4 wrong meeple decisions, 3 are blue:
+  a knight that is never in the picture (two moves) and a claim made and taken back on the
+  spot. Every meeple seen on these three games that stays on the board is now on the right
+  feature, but for blue that rests more on where the figure stands than on its pose. Whether
   a blue figure stands or lies (lying = farmer) often cannot be told from above at about
   60 px per tile: on games G and H the pose reader has no answer for 15 of 25 blue figures
   (2 of 24 yellow ones) when the feature is decided, and then goes by where the figure
@@ -108,8 +115,11 @@ your own video, and the trained classifier and detector are skipped until you tr
   the pose is read again later and 7 of the 15 then read "standing", rightly. Only a late
   "standing" is trusted: the 3 late "lying" readings met on five games were all wrong,
   and of the 10 late "standing" ones on G, H and I one was wrong (game I, where it did no
-  harm). A CNN trained for the pose was confidently wrong on 3 to 6 of 24 blue figures,
-  whatever was tried, so it is not used for blue ([guide/models.md](guide/models.md)).
+  harm). These counts are from runs without `--meeple-det-box`. With it 14 of the 25 blue
+  figures are without an answer, and a blue figure is never read "lying" against the blue
+  cloth: of 10 such readings 7 were of knights. A CNN trained
+  for the pose was confidently wrong on 3 to 6 of 24 blue figures, whatever was tried, so
+  it is not used for blue ([guide/models.md](guide/models.md)).
   Better pictures of blue figures (closer, or higher resolution) are what is missing.
 - A meeple placed and taken back within a second or two can only be guessed.
 - Live scores are less sure than the move log: on these three games a player's final score
@@ -125,7 +135,7 @@ your own video, and the trained classifier and detector are skipped until you tr
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (273 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (281 tests).
 
 ## Credits
 

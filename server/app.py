@@ -258,7 +258,7 @@ class VisionRunner:
                     ok2, buf = cv2.imencode(".jpg", tracker.annotate(frame), [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if ok2:
                         self.hub.set_frame(buf.tobytes())
-                    bv = tracker.board_view(frame)
+                    bv = tracker.board_view(frame, marks=cfg.meeple_det_box)   # the detector's boxes drawn on it
                     if bv is not None:
                         seq += 1
                         ok3, buf = cv2.imencode(".jpg", bv[0], [cv2.IMWRITE_JPEG_QUALITY, 85])
