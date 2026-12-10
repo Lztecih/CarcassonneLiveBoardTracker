@@ -11,12 +11,10 @@
 | `vision/classify.py`, `edges.py` | Which tile is in a cell: template match + edge reading + shield detector |
 | `vision/solve.py` | Rules as error correction (edges must match, bag counts) |
 | `vision/meeples.py`, `features.py` | Meeple detection and which feature a meeple claims |
-| `vision/meeple_cnn.py`, `build_meeple_set.py`, `train_meeple_cnn.py`, `meeple_pose_logo.py` | The optional pose CNN for meeples: model, crops from the answer keys, training, leave-one-game-out experiment |
+| `vision/meeple_cnn.py`, `build_meeple_set.py`, `train_meeple_cnn.py` | The optional pose CNN for meeples: model, crops from the answer keys, training |
 | `vision/dataset.py`, `augment.py`, `cnn_model.py`, `train_cnn.py`, `eval_cnn.py`, `eval_games.py` | Harvest crops, train and evaluate the CNN; `eval_games` scores variants crop by crop on other games |
 | `vision/det_*.py` | The trained per-tile detector: dataset, synthetic boards, model, training, grid mapping, evaluation, tracker API |
-| `vision/compare_run.py`, `compare_scores.py`, `compare_turns.py` | Score a tracked game against the real board, the broadcast's scores, and a turn-by-turn answer key |
-| `vision/compare_meeples.py`, `compare_pose.py` | Meeples at the end of a game, and standing / lying readings, against answers checked by eye |
-| `vision/eval_board_at.py`, `eval_gt_board.py`, `eval_sheets.py` | Helpers for making and checking answer keys: the board at a given time, a proposed final board, contact sheets |
+| `vision/compare_run.py`, `compare_turns.py` | Score a tracked game against the real board and against a turn-by-turn answer key |
 | `vision/tracker.py` | Video → engine calls: settings, the frame loop, the move log, save / resume |
 | `vision/tracking/` | The tracker's parts: `board.py` (lattice, table colour, hands), `relocate.py` (board moved), `tiles.py` (read, place, take back), `meeples.py`, `turns.py` (turn end, scoring, who laid each tile, chess clock) |
 | `vision/turn_order.py` | Who laid each tile, inferred over the whole sequence (Viterbi) |

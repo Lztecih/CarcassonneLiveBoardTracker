@@ -14,12 +14,6 @@
     --out data/runs/wc2026.json
 .venv/bin/python -m vision.compare_run data/runs/wc2026.json data/gt/wc2026_t27900.json
 
-# live score against the broadcast's score graphic, meeples against hand-checked ones,
-# and how long tiles / meeples take to appear (run with --checkpoints, see vision/run_video.py)
-.venv/bin/python -m vision.compare_scores data/runs/wc2026.json data/gt/wc2026_scores.json
-.venv/bin/python -m vision.compare_meeples data/runs/wc2026.json data/gt/wc2026_meeples_t2250.json data/gt/wc2026_t27900.json
-.venv/bin/python -m vision.measure_delay data/runs/wc2026.json
-
 # rules engine
 .venv/bin/python -m pytest tests -q
 ```
@@ -104,23 +98,15 @@ these whole-game numbers, on the development games or on I.
 `python -m vision.compare_turns RUN TURNS [FINAL]` scores a run turn by turn against
 `data/gt/*_turns.json`.
 
-To re-run every development game after a change, and the board-move regression cases:
+To re-run every development game after a change:
 
 ```bash
 scripts/run_dev_games.sh mytag        # writes data/runs/<game>_mytag.{json,log}; DET=gate,locate,snap adds the detector,
-                                      # CLOCK=placer reads the chess clock (see below)
+                                      # CLOCK=placer reads the chess clock (see below), EXTRA="..." passes any other option
 ```
 
-```bash
-scripts/run_shift_tests.sh mytag
-```
-
-`vision/shift_test.py` replays game A with the picture shifted, turned or cut at a chosen
-moment, to check that the tracker notices and recovers:
-
-```bash
-.venv/bin/python -m vision.shift_test --help
-```
+The tracker was also checked on game A replayed with the picture shifted, turned or cut at a
+chosen moment, to see that it notices and recovers.
 
 Start a recorded game BEFORE its first move (`--start 560` for the bundled final: the first
 tile goes down at 572 s). Joining later works for the board, but points scored earlier

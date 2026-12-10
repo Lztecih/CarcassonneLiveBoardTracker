@@ -4,13 +4,14 @@
 #   scripts/run_dev_games.sh m1 g e        # only the games named (a b c d e g h i)
 #   DET=gate,locate,snap scripts/run_dev_games.sh d1   # same, with the trained per-tile detector switched on
 #   CLOCK=placer scripts/run_dev_games.sh k1   # same, reading the chess clock beside the board
+#   EXTRA="--read-past-roi 1 --meeple-fixes" scripts/run_dev_games.sh x1   # any other option of vision.run_video
 # Games H and I (development games since their clean tests) run only when named. No untouched game is left.
 cd "$(dirname "$0")/.." || exit 1
 TAG=${1:?usage: run_dev_games.sh TAG [games...]}; shift
 GAMES=${*:-g e d a b c}
 PY=.venv/bin/python
 P="--players blue,yellow --seats blue=north,yellow=south"
-X="${DET:+--det $DET} ${CLOCK:+--clock $CLOCK}"   # DET=gate,locate,snap: trained per-tile detector; CLOCK=...: chess clock
+X="${DET:+--det $DET} ${CLOCK:+--clock $CLOCK} ${EXTRA:-}"   # DET=gate,locate,snap: trained per-tile detector; CLOCK=...: chess clock
 seq_() { python3 -c "print(','.join(str(t) for t in range($1,$2,$3)))"; }
 for g in $GAMES; do
   case $g in

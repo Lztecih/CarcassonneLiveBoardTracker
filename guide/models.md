@@ -107,7 +107,7 @@ with the right type and rotation / cells read; the same / tiles on the table):
 | I | 188 | 99.9 % / 99.5 % (2 wrong, 5 phantom) | 98.4 % / 99.0 % (33 wrong, 86 phantom) |
 
 Game I is the clean number: it was never used for training, model choice or debugging
-(`scripts/det_frames_game_i.py` → `data/runs/det_frames_i.json`). H was looked at while the grid mapping was debugged, and
+(its tile readings are in `data/runs/det_frames_i.json`). H was looked at while the grid mapping was debugged, and
 the first model version was scored on it before the second was trained. The training
 labels are the classical reader's own readings where they agree with the answer keys.
 The detector takes 0.17 s per frame, the classical single-frame read 2.4 s.
@@ -172,5 +172,4 @@ so better pictures of blue figures, not more of the same, are what is missing.
 ```bash
 .venv/bin/python -m vision.build_meeple_set data/meeple_pose a,b,c,d,e,f,g,h \
     --max-crops 80 --store-side 64 --harvest --seams --window 900 --prefix set2
-.venv/bin/python -m vision.meeple_pose_logo --variant v1 --epochs 20 --out data/meeple_pose/logo_v1.json
 ```

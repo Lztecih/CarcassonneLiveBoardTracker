@@ -75,7 +75,7 @@ def to_blue(im: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 def jitter_pixels(im: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Light gain / offset, noise and sometimes a blur: the part of the augmentation that does not
-    move anything (shared with vision/meeple_pose_logo.py)."""
+    move anything."""
     pixels = im.astype(np.float32) * rng.uniform(0.8, 1.2) + rng.uniform(-20, 20)
     pixels += rng.normal(0, 3, pixels.shape)
     im = np.clip(pixels, 0, 255).astype(np.uint8)
@@ -86,9 +86,7 @@ def jitter_pixels(im: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 def augment(x: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Rotation (any angle: pose does not depend on it), flip, small shift / scale, light and blur.
-
-    vision/meeple_pose_logo.augment is the same recipe at any crop size that also turns a
-    position vector with the crop; here the crops are always SIDE px and carry no position."""
+    The crops are always SIDE px and carry no position."""
     out = np.empty_like(x)
     for i, im in enumerate(x):
         angle = rng.uniform(0, 360)
