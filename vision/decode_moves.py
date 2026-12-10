@@ -236,7 +236,8 @@ def can_hide(K, lo, hi) -> bool:
 def orphan_asides(K, events) -> list:
     """Tiles seen in hand / set aside whose next tile read is of another type: the turn that
     laid them was not seen.  [(t, type)]"""
-    seen = sorted(((e["first"] if e.get("first") is not None else e["t"]), e) for e in events)
+    seen = sorted((((e["first"] if e.get("first") is not None else e["t"]), e) for e in events),
+                  key=lambda p: p[0])                    # by time only: tiles first seen in one frame tie
     out = []
     for ta, typ in K["asides"]:
         nxt = next((e for ts, e in seen if ts >= ta - 1.0), None)

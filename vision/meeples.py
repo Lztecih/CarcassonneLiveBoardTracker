@@ -214,6 +214,7 @@ class MeepleDetector:
         self.meeple_fixes = meeple_fixes                  # tracker option: shaded yellow (_shaded), edge-cut gate
         self.cut_outside = cut_outside                    # tracker option (meeple_det_box): see OUTSIDE_MAX
         self.cut: list = []                               # last detect(): blobs refused for lying outside their tile
+        self.cut_colours: set = set()                     # last detect(): colours judged that way (the cloth's own)
         self.lab = {c: np.array((lab or {}).get(c, DEFAULT_LAB[c]), np.float32) for c in self.colours}
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
@@ -386,9 +387,9 @@ class MeepleDetector:
         self.cut = []
         tile_area = p * p
         frame = (lat, cells, x0, y0, keep_all, on_board, hsv)
+        # (cut_outside) only a colour the cloth itself passes for has its blobs judged by where they lie
+        self.cut_colours = {c for c in self.colours if self.cut_outside and self.cloth_coloured(c, self.table_lab)}
         for colour in self.colours:
-            # (cut_outside) only a colour the cloth itself passes for has its blobs judged by where they lie
-            self._cutting = self.cut_outside and self.cloth_coloured(colour, self.table_lab)
             raw = self._mask(lab, colour, hsv) & on_board
             mask = _clean(raw, gate)
             n, lbl, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -450,7 +451,7 @@ class MeepleDetector:
             u = float(np.clip((cx - tx - dx) / p, 0.0, 1.0))
             v = float(np.clip((cy - ty - dy) / p, 0.0, 1.0))
             pts_uv = np.stack([(xs + bx + x0 - tx - dx) / p, (ys + by + y0 - ty - dy) / p], 1).astype(np.float32)
-        if getattr(self, "_cutting", False):
+        if colour in self.cut_colours:
             outside = float(np.mean((pts_uv < 0.0).any(axis=1) | (pts_uv > 1.0).any(axis=1)))
             if outside > OUTSIDE_MAX:                     # mostly seam or cloth beside the tile, not a figure on it
                 self.cut.append((cell, colour, float(area), round(u, 3), round(v, 3), round(outside, 3)))

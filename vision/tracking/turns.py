@@ -246,6 +246,8 @@ class TurnMixin:
             self.claims.add((c[0], c[1], fid))
             self.timeline.append({"t": self.t, "ev": "claim", "x": c[0], "y": c[1], "player": who, "feature": fid,
                                   "ftype": ftype, "points": value, "inferred": True, "rejudged": True})
+            self.timeline.append({"t": self.t, "ev": "score", "player": who, "points": value,
+                                  "text": "inferred claim (re-judged)"})
 
     @staticmethod
     def _closed_turns(log: list) -> list:

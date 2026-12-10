@@ -323,8 +323,8 @@ def main() -> None:
     ap.add_argument('--prefix', default=Options.prefix, help='output file prefix')
     args = ap.parse_args()
     games = args.games.split(',')
-    if 'i' in games:
-        ap.error('game I is the held-out test game and must not be built')
+    if 'i' in games or 'j' in games:
+        ap.error('games I and J are kept out of every training set and must not be built')
     unknown = [g for g in games if g not in RUNS]
     if unknown:
         ap.error(f'unknown games {unknown}; known: {",".join(RUNS)}')

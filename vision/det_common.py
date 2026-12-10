@@ -1,7 +1,8 @@
 """Shared bits for the per-tile detector (vision/det_*.py): games, frames, answer keys, the classical reader,
 and best_offset, which the compare tools also use to align a read board with an answer key.
 
-Game I is never listed here: it is the untouched test of the whole system.
+Games I and J are never listed here: no model is trained or validated on them (J is the test of the
+whole system, as I was before it).
 Split for the detector: train A, C, D, E; validation G; test H.  B is kept out of training
 and used only for the robustness set (pushed board).
 """
@@ -30,7 +31,7 @@ GAMES = {
     "h": ("data/footage/wc2026_r/game_h_4fps.mp4", (650, 0, 1800, 1010), 120, 2100, "wc2026_h_final"),
 }
 SPLIT = {"train": ["a", "c", "d", "e"], "val": ["g"], "test": ["h"]}
-assert "i" not in GAMES
+assert "i" not in GAMES and "j" not in GAMES
 
 
 def load_key(game: str) -> dict[tuple[int, int], tuple[str, int]]:

@@ -180,7 +180,7 @@ def compare_turns(run_path: str, turns_path: str, final_gt: str | None = None, v
     if verbose:
         for r, o, note in rows:
             if note:
-                print(f"  #{r.get('n', '?'):>2} t={r.get('t', 0):7.1f} {str(tuple(r['cell'])):9s} {r['player']:6s}: "
+                print(f"  #{r.get('n', '?'):>2} t={r.get('t') or 0:7.1f} {str(tuple(r['cell'])):9s} {r['player']:6s}: "
                       + "; ".join(note))
         placed = c["placer_right"] + c["placer_wrong"]
         print(f"turns {len(gt)}: placer right {c['placer_right']} / {placed} tracked "
@@ -253,7 +253,7 @@ def compare_decoded(dec_path: str, turns_path: str, verbose: bool = True) -> dic
     if verbose:
         for r, o, note in rows:
             if note:
-                print(f"  #{r.get('n', '?'):>2} t={r.get('t', 0):7.1f} {str(tuple(r['cell'])):9s} {r['player']:6s}: "
+                print(f"  #{r.get('n', '?'):>2} t={r.get('t') or 0:7.1f} {str(tuple(r['cell'])):9s} {r['player']:6s}: "
                       + "; ".join(note))
         print(f"decoded {len(dec['turns'])} moves for {len(gt)} in the key"
               + (f"; count: {dec['count']['basis']}" if dec.get("count") else ""))

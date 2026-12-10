@@ -387,3 +387,11 @@ def test_meeple_reading_stands_without_a_rule_against_it(game):
     run = _with_meeple(game, m["n"], m["player"], fid, "field")
     t = by_n(decode(run, make_clock(game)))[m["n"]]
     assert t["meeple"]["feature_type"] == "field" and t.get("meeple_source") != "deduced"
+
+
+def test_tiles_first_seen_in_one_frame_do_not_break_the_search_for_unseen_turns():
+    # a game the camera joins late shows several tiles at once: their first times tie
+    from vision.decode_moves import orphan_asides
+    events = [{"first": 42.5, "t": 42.5, "type": "L"}, {"first": 42.5, "t": 42.5, "type": "R"},
+              {"first": None, "t": 60.0, "type": "V"}]
+    assert orphan_asides({"asides": [(50.0, "V"), (41.0, "U")]}, events) == [(41.0, "U")]
