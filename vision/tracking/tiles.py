@@ -682,6 +682,7 @@ class TileMixin:
         if not costs:
             return
         res = solve_board(costs, fixed={(0, 0): self._fixed()[(0, 0)]})
+        before, relabelled = [dict(e) for e in game.log], set()
         for g, r in res.items():
             tile = self.game.board[g]
             cur = CAND_INDEX[(tile["type"], tile["rot"] % UNIQUE_ROTS[tile["type"]])]
@@ -701,6 +702,7 @@ class TileMixin:
             self._refeature(g)
             self.timeline.append({"t": self.t, "ev": "correct", "x": g[0], "y": g[1], "type": t_, "rot": r_,
                                   "was": f"{tile['type']}{tile['rot']}"})
+            relabelled.add(g)
             self.dirty = True
         # the bag has a fixed number of each tile: too many of one type means a misread
         # the count rule changes the least certain tile, never a confident one (B (5,11): read
@@ -716,7 +718,10 @@ class TileMixin:
             self._refeature(g)
             self.timeline.append({"t": self.t, "ev": "correct", "x": g[0], "y": g[1], "type": t_, "rot": r_,
                                   "was": "%s%d" % CANDS[old_k], "why": "count"})
+            relabelled.add(g)
             self.dirty = True
+        if relabelled and self.cfg.rejudge_claims and self.cfg.assume_instant_claims:
+            self._rejudge_claims(relabelled, before)       # labels changed after their turns: claims follow
         over = [t for t, v in self.game.bag_left().items() if v < 0]
         if over and over != getattr(self, "count_flag", None):
             self.count_flag = over                         # counts exceeded, only confident tiles left: flag it

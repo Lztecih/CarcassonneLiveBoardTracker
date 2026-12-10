@@ -151,6 +151,11 @@ class TrackerConfig:
                                                          # hidden move, a dated tile) may get an inferred instant claim, judged
                                                          # at that turn once it has stayed claim_confirm_secs (as a deferred
                                                          # claim); off: never.  G (-5,4) 1231 s: blue's 2-point road claim
+    rejudge_claims: bool = False                         # a tile re-labelled after its turn was closed: the inferred instant
+                                                         # claims of the turns it touches are decided again on the corrected
+                                                         # board (one now due is added, one no longer completed is taken
+                                                         # back); off: only claims on the tile itself follow (_refeature).
+                                                         # I (4,4) 1877.5 s: B0 -> E0 closes yellow's 4-point city of turn 55
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right

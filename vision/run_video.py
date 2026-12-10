@@ -71,7 +71,7 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
     if getattr(a, "refuse_orange_figures", False):
         cfg.refuse_orange_figures = True
     if getattr(a, "claim_fixes", False):
-        cfg.reorder_keeps_claims = cfg.claim_filled_tiles = True
+        cfg.reorder_keeps_claims = cfg.claim_filled_tiles = cfg.rejudge_claims = True
     return cfg
 
 
@@ -113,7 +113,8 @@ def add_args(ap: argparse.ArgumentParser) -> None:
                          "over the board (a drawn disc is not a meeple)")
     ap.add_argument("--claim-fixes", action="store_true",
                     help="inferred instant claims: a tile read late but logged at its own turn may get one, "
-                         "and re-deciding who laid the tiles drops one only where the placer changed")
+                         "re-deciding who laid the tiles drops one only where the placer changed, and a tile "
+                         "re-labelled after its turn has the claims of the turns it touches decided again")
 
 
 def main() -> None:

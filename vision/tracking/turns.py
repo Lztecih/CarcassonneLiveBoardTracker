@@ -178,6 +178,102 @@ class TurnMixin:
                               "feature": fid, "ftype": ftype, "points": value, "inferred": True, "deferred": True})
         self.timeline.append({"t": self.t, "ev": "score", "player": who, "points": value, "text": "inferred claim (deferred)"})
 
+    def _rejudge_claims(self, cells: set, before: list) -> None:
+        """Tiles at `cells` were re-labelled after the turn they were laid in was closed
+        (rejudge_claims): decide again the inferred instant claims of every closed turn
+        from the first of them on whose city or road reaches one of those cells, on the
+        board as it is now.  `before` is the log as it was before the correction.
+
+        A claim the corrected board makes due is added at that turn, under the conditions
+        _best_claim judges there (the tile's placer, no meeple of theirs that turn, one
+        left, the feature complete and unowned); one whose feature the corrected board no
+        longer completes at that turn is taken back.  A claim that still holds is left as
+        it is.  (I (4,4) 1877.5 s: laid as B0 at 1677.5 s, corrected to E0 once its
+        neighbour (4,3) was turned I0 -> I3; that closes yellow's 4-point city, which the
+        key has claimed at once.)"""
+        game = self.game
+        log = [dict(e) for e in game.log]
+        turns = self._closed_turns(log)
+        first = min((k for k, (c, _, _) in enumerate(turns) if c in cells), default=None)
+        if first is None:
+            return
+        old_turns = {c: j for c, _, j in self._closed_turns(before)}
+        pending = {d["cell"] for d in self.deferred}
+        added, taken = [], []
+        for c, _, _ in turns[first:]:
+            if c in self.unwatched or c in pending:
+                continue
+            k = next(k for k, e in enumerate(log) if e["op"] == "tile" and (e["x"], e["y"]) == c)
+            j = next(i for i in range(k + 1, len(log)) if log[i]["op"] in ("end_turn", "tile", "hidden"))
+            mine = [i for i in range(k + 1, j) if log[i]["op"] == "meeple" and (log[i].get("x"), log[i].get("y")) == c
+                    and (c[0], c[1], log[i].get("feature")) in self.claims]
+            bare = [e for i, e in enumerate(log[:j]) if i not in mine]
+            probe = Game.from_log(game.players, bare, names=game.names, seats=game.seats, start_rot=game.start_rot)
+            reach = self._claim_reach(probe, c)
+            if c in old_turns:
+                old = Game.from_log(game.players, before[:old_turns[c]], names=game.names, seats=game.seats,
+                                    start_rot=game.start_rot)
+                reach |= self._claim_reach(old, c)
+            if c not in cells and not (reach & cells):
+                continue                                   # the correction does not touch this turn's features
+            stale = []
+            for i in mine:
+                root = probe.group_of(c[0], c[1], log[i].get("feature"))
+                if root is None or probe.open_cells(root):
+                    stale.append(i)                        # the corrected board no longer completes it
+            for i in sorted(stale, reverse=True):
+                taken.append((c, log.pop(i)))
+                j -= 1
+            if len(stale) < len(mine):
+                continue                                   # a claim that still holds stands as it is
+            best = self._best_claim(probe)
+            if best is None:
+                continue
+            _, who, (value, fid, ftype) = best
+            log.insert(j, {"op": "meeple", "x": c[0], "y": c[1], "player": who, "feature": fid, "uv": None,
+                           "t": log[k].get("t", self.t)})
+            added.append((c, who, fid, ftype, value))
+        if not added and not taken:
+            return
+        self._replay(log)
+        self._pending_cache = None
+        for c, e in taken:
+            self.claims.discard((c[0], c[1], e.get("feature")))
+            self.claims_unseen.discard((c[0], c[1], e.get("feature")))
+            self.timeline.append({"t": self.t, "ev": "claim_withdrawn", "x": c[0], "y": c[1], "player": e["player"],
+                                  "feature": e.get("feature"), "why": "re-labelled: no longer completed"})
+        for c, who, fid, ftype, value in added:
+            self.claims.add((c[0], c[1], fid))
+            self.timeline.append({"t": self.t, "ev": "claim", "x": c[0], "y": c[1], "player": who, "feature": fid,
+                                  "ftype": ftype, "points": value, "inferred": True, "rejudged": True})
+
+    @staticmethod
+    def _closed_turns(log: list) -> list:
+        """[(cell, tile index, end index)] of the turns in `log` that were closed (end_turn)."""
+        out = []
+        for k, e in enumerate(log):
+            if e["op"] != "tile" or (e["x"], e["y"]) == (0, 0):
+                continue
+            j = next((i for i in range(k + 1, len(log)) if log[i]["op"] in ("end_turn", "tile", "hidden")), None)
+            if j is not None and log[j]["op"] == "end_turn":
+                out.append(((e["x"], e["y"]), k, j))
+        return out
+
+    @staticmethod
+    def _claim_reach(g, c: tuple) -> set:
+        """Cells of the cities and roads of the tile at c on game g."""
+        out = set()
+        tile = g.board.get(c)
+        if tile is None:
+            return out
+        for f in TILES[tile["type"]]["features"]:
+            if f["type"] not in ("city", "road"):
+                continue
+            root = g.group_of(c[0], c[1], f["id"])
+            if root is not None:
+                out |= {tuple(x) for x in g.group_cells(root)}
+        return out
+
     def _game_over(self, why: str) -> None:
         """Final scoring.  Meeples taken off in the clean-up (every removal after the last
         tile was placed) are put back: farmers never leave during play, so they were still
