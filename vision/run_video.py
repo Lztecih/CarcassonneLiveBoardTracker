@@ -70,6 +70,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
         cfg.meeple_det_box = True
     if getattr(a, "refuse_orange_figures", False):
         cfg.refuse_orange_figures = True
+    if getattr(a, "claim_fixes", False):
+        cfg.reorder_keeps_claims = cfg.claim_filled_tiles = True
     return cfg
 
 
@@ -109,6 +111,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--refuse-orange-figures", action="store_true",
                     help="never place a yellow figure as orange as the flat discs that broadcast graphics draw "
                          "over the board (a drawn disc is not a meeple)")
+    ap.add_argument("--claim-fixes", action="store_true",
+                    help="inferred instant claims: a tile read late but logged at its own turn may get one, "
+                         "and re-deciding who laid the tiles drops one only where the placer changed")
 
 
 def main() -> None:

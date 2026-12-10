@@ -450,6 +450,10 @@ class TurnMixin:
             elif e["op"] == "meeple" and (e.get("x"), e.get("y")) == turn_cell \
                     and (e.get("x"), e.get("y"), e.get("feature")) not in self.claims:
                 mine.add((e["x"], e["y"], e["player"]))
+        # (reorder_keeps_claims) only where the placer changed: a claim kept beside its own
+        # placer's meeple was kept on purpose (claims_unseen, see MeepleMixin), and an order
+        # change elsewhere says nothing new about it
+        may_drop = set(changed) if self.cfg.reorder_keeps_claims else set(new)
         drop = set()
         for e in log:
             c = (e.get("x"), e.get("y"))
@@ -457,7 +461,7 @@ class TurnMixin:
                 e["player"] = new[c]
             elif e["op"] == "meeple" and (c[0], c[1], e.get("feature")) in self.claims and c in new:
                 e["player"] = new[c]
-                if (c[0], c[1], new[c]) in mine:           # the placer has a meeple of its own there: no instant claim
+                if c in may_drop and (c[0], c[1], new[c]) in mine:   # the placer has a meeple of its own there: no instant claim
                     drop.add((c[0], c[1], e.get("feature")))
         if drop:
             log = [e for e in log if not (e["op"] == "meeple" and (e.get("x"), e.get("y"), e.get("feature")) in drop)]

@@ -142,6 +142,15 @@ class TrackerConfig:
                                                          # (MeepleMixin._table_coloured)
     refuse_orange_figures: bool = False                  # a yellow figure as orange as the flat discs broadcast graphics draw
                                                          # over the board is never placed (MeepleMixin._meeples, orange_disc)
+    reorder_keeps_claims: bool = False                   # re-deciding who laid the tiles drops an inferred claim only on a
+                                                         # tile whose placer changed (and who has a meeple of his own on it);
+                                                         # off: on any tile where its placer had one.  H 1281.75 s: an order
+                                                         # change elsewhere dropped yellow's 2-point road claim on (1,-1)
+                                                         # for a field sighting (321 s) taken off as young 6 s later
+    claim_filled_tiles: bool = False                     # a tile read late but written into the log at its own turn (a filled
+                                                         # hidden move, a dated tile) may get an inferred instant claim, judged
+                                                         # at that turn once it has stayed claim_confirm_secs (as a deferred
+                                                         # claim); off: never.  G (-5,4) 1231 s: blue's 2-point road claim
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right

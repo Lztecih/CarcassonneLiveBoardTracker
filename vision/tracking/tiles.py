@@ -79,6 +79,19 @@ class TileMixin:
                               "player": self.game.hidden[c]["player"], "turn": self.game.hidden[c]["turn"]})
         self.dirty = True
 
+    def _late_claim(self, g: tuple) -> None:
+        """A tile read late that went into the log at its own turn (filled hidden move, dated
+        tile).  Off (default): its turn was not watched, so no inferred claim.  claim_filled_tiles:
+        its claim is decided like a deferred one - at its own turn in the log, once the tile has
+        stayed claim_confirm_secs, so a meeple of its placer seen on it by then rules it out
+        (G (-5,4): W laid 1189 s, read 1231 s, completes blue's 2-point road; the key has it
+        claimed at once).  A tile read late as a new turn now keeps no claim either way: its
+        place in the log is not its turn."""
+        if self.cfg.claim_filled_tiles and self.cfg.assume_instant_claims:
+            self.deferred.append({"cell": g, "t": self.t})
+        else:
+            self.unwatched.add(g)
+
     def _recent(self) -> set:
         """Tiles that may still be taken back: the last few placed, and only for a while."""
         game = self.game
@@ -549,7 +562,7 @@ class TileMixin:
             self._remember(g, {"cand": k, "shift": p["shift"][k], "tpl": p["tpl"][k], "cost": mean})
             self.evidence[g] = {"sum": p["sum"].copy(), "n": p["n"]}
             self.filled.add(g)
-            self.unwatched.add(g)                          # hidden at its turn: no inferred claim
+            self._late_claim(g)                            # hidden at its turn
             self._pending_cache = None
             if self.verifies and self.t - self.verifies[-1]["t1"] <= 120.0:
                 self.verifies[-1]["hidden_read"] += 1
@@ -577,7 +590,7 @@ class TileMixin:
             self._remember(g, {"cand": k, "shift": p["shift"][k], "tpl": p["tpl"][k], "cost": mean})
             self.evidence[g] = {"sum": p["sum"].copy(), "n": p["n"]}
             self.filled.add(g)
-            self.unwatched.add(g)                          # not watched at its turn: no inferred claim
+            self._late_claim(g)                            # not watched at its turn
             self._reorder()
             self.timeline.append({"t": self.t, "ev": "tile", "x": g[0], "y": g[1], "type": t_, "rot": r_,
                                   "player": self.game.board[g]["player"], "turn": self.game.board[g]["turn"],
