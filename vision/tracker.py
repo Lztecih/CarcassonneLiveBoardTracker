@@ -32,7 +32,7 @@ from carcassonne.engine import Game
 
 from .classify import S, TileClassifier
 from .grid import Lattice
-from .meeples import MeepleDetector, tile_frame
+from .meeples import MeepleDetector, tile_frame, tile_square
 from .jsonio import load_json
 from .tracking.board import BoardMixin, PastRoi
 from .tracking.common import changed_px, grey_thumb
@@ -140,9 +140,6 @@ class TrackerConfig:
                                                          # and partly shown ones keep the lattice (MeepleMixin._det_boxes);
                                                          # a figure of the cloth's own colour is then never read "lying"
                                                          # (MeepleMixin._table_coloured)
-    meeple_det_fit: bool = False                         # ... and the art alignment (_tile_fit shift) on top of the box
-                                                         # (G (5,1) 1800-1834 s: the fit pulled the frame 0.1-0.2 tile
-                                                         # off a well-fitting box and the yellow figure was lost)
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right
@@ -176,7 +173,12 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.m_uv: dict[tuple, tuple] = {}
         self.m_foot: dict[tuple, dict] = {}              # (x, y, player) -> footprint, centre, pose at placement
         self.last_meeples: list = []
-        self.m_frames: dict = {}                         # meeple_det_box: cell -> (dx, dy, angle) its meeples were last measured in
+        self.m_frames: dict = {}                         # meeple_det_box: cell -> TileBox its meeples were last measured in
+        self.dbox: dict = {}                             # meeple_det_box: cell -> the tile detector's recent readings of it
+        self.dbox_med: dict = {}                         # ... their median, once there are enough (MeepleMixin._det_boxes)
+        self.dbox_first: dict = {}                       # ... when the cell was first looked for
+        self.dbox_t = -1e9                               # ... when the detector last read the play area
+        self.dbox_tl = 0                                 # ... timeline length at the last call (to notice a relocation)
         # motion / hands
         self.prev_small: np.ndarray | None = None
         self.diffs: list[np.ndarray] = []                # changed pixels (1/4 scale of the roi), last few frames
@@ -320,7 +322,11 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         x, y = lat.cell_xy(*g)
         sh = self.info.get(g, {}).get("shift", (0, 0))
         px = lat.pitch / S
-        q = lat.to_camera(np.array([[x + float(sh[0]) * px + u * lat.pitch, y + float(sh[1]) * px + v * lat.pitch]]))[0]
+        return self._cam_xy(x + float(sh[0]) * px + u * lat.pitch, y + float(sh[1]) * px + v * lat.pitch)
+
+    def _cam_xy(self, x: float, y: float) -> list:
+        """Camera pixel of a board point, rounded for the records."""
+        q = self.lat.to_camera(np.array([[x, y]]))[0]
         return [round(float(q[0]), 1), round(float(q[1]), 1)]
 
     def _motion(self, frame: np.ndarray) -> None:
@@ -573,37 +579,25 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         tr.timeline.append({"t": d["t"], "ev": "resumed", "tiles": len(tr.game.board), "folder": folder})
         return tr
 
-    def _mark_frames(self, view: np.ndarray, x0: float, y0: float, k: float) -> None:
-        """Draw on a board view (board px -> (x - x0, y - y0) * k) the square each tile's meeples
-        are measured in: orange = the tile detector's box (meeple_det_box), white = the lattice
-        cell with its art shift; and the meeples of the last look (magenta)."""
-        lat, h = self.lat, self.lat.pitch / 2
-        corners = np.array([[-h, -h], [h, -h], [h, h], [-h, h]])
+    def _tile_off(self, g: tuple) -> tuple:
+        """Where the tile at cell g lies, for tile_frame: the tile detector's box its meeples
+        were last measured in (meeple_det_box), else the lattice cell moved by the art alignment."""
+        fr = self.m_frames.get(g)
+        if fr is None:
+            sh = self.info.get(g, {}).get("shift", (0, 0))
+            px = self.lat.pitch / S
+            fr = (float(sh[0]) * px, float(sh[1]) * px)
+        return fr
 
-        def at(pts) -> np.ndarray:
-            return np.round((np.asarray(pts, np.float64) - (x0, y0)) * k).astype(np.int32)
-
-        boxes = self.m_frames if self.cfg.meeple_det_box else {}
-        for g in self.game.board:
-            fr = boxes.get(g)
-            if fr is None:
-                sh = self.info.get(g, {}).get("shift", (0, 0))
-                fr = (float(sh[0]) * lat.pitch / S, float(sh[1]) * lat.pitch / S)
-            cx, cy, c, s = tile_frame(lat, g, fr)
-            sq = corners @ np.array([[c, s], [-s, c]]) + (cx, cy)
-            cv2.polylines(view, [at(sq)], True, (0, 165, 255) if len(fr) > 2 else (255, 255, 255), 2, cv2.LINE_AA)
-        for _, m in self.last_meeples:
-            x, y, w, hh = m.box
-            cv2.polylines(view, [at([[x, y], [x + w, y], [x + w, y + hh], [x, y + hh]])], True, (255, 0, 255), 2, cv2.LINE_AA)
-
-    def board_view(self, frame: np.ndarray, margin: int = 1, max_px: int = 1100,
-                   marks: bool = False) -> tuple[np.ndarray, dict] | None:
+    def board_view(self, frame: np.ndarray, margin: int = 1, max_px: int = 1100) -> tuple[np.ndarray, dict] | None:
         """The camera picture straightened onto the lattice and cropped to the board.
 
         Covers the board's bounding box plus `margin` cells all round, at a whole
         number of pixels per tile, so it can be laid next to the reconstruction cell
-        for cell.  Returns (image, {min_x, min_y, cols, rows, ppt}).  marks: with the
-        square each tile's meeples are measured in drawn on it (_mark_frames).
+        for cell.  Returns (image, {min_x, min_y, cols, rows, ppt, tiles}); tiles says
+        where each tile lies in the picture, for pointing at it: [x, y, cx, cy, angle,
+        box] = its cell, its centre in cells (cell (x, y) spans x .. x + 1), its turn
+        in degrees, and whether that is the tile detector's box (_tile_off).
         """
         if self.game is None or self.lat is None:
             return None
@@ -620,31 +614,24 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         total = (np.vstack([A, [0, 0, 1]]) @ M3)[:2]
         view = cv2.warpAffine(frame, total, (cols * ppt, rows * ppt), flags=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA,
                               borderMode=cv2.BORDER_CONSTANT, borderValue=(24, 20, 18))
-        if marks:
-            self._mark_frames(view, x0, y0, k)
-        return view, {"min_x": int(min_x), "min_y": int(min_y), "cols": int(cols), "rows": int(rows), "ppt": int(ppt)}
+        tiles = []
+        for g in self.game.board:
+            cx, cy, c, s = tile_frame(lat, g, self._tile_off(g))
+            tx, ty = lat.cell_xy(*g)
+            tiles.append([int(g[0]), int(g[1]), round(g[0] + (cx - tx) / lat.pitch, 3), round(g[1] + (cy - ty) / lat.pitch, 3),
+                          round(float(np.degrees(np.arctan2(s, c))), 2), g in self.m_frames])
+        return view, {"min_x": int(min_x), "min_y": int(min_y), "cols": int(cols), "rows": int(rows), "ppt": int(ppt),
+                      "tiles": tiles}
 
     def annotate(self, frame: np.ndarray, width: int = 960) -> np.ndarray:
         """Camera frame with what the tracker sees drawn on it."""
         out = frame.copy()
         if self.game is not None and self.lat is not None:
             lat, p = self.lat, self.lat.pitch
-            px = p / S
-            boxes = self.m_frames if self.cfg.meeple_det_box else {}
-            for g, tile in self.game.board.items():
-                fr = boxes.get(g)
-                if fr is not None:                         # (meeple_det_box) the square its meeples are measured in
-                    cx, cy, c, s = tile_frame(lat, g, fr)
-                    h = p / 2
-                    sq = np.array([[-h, -h], [h, -h], [h, h], [-h, h]]) @ np.array([[c, s], [-s, c]]) + (cx, cy)
-                    quad = lat.to_camera(sq).astype(np.int32)
-                else:
-                    x, y = lat.cell_xy(*g)
-                    sh = self.info.get(g, {}).get("shift", (0, 0))
-                    x, y = x + float(sh[0]) * px, y + float(sh[1]) * px
-                    quad = lat.to_camera(np.array([[x, y], [x + p, y], [x + p, y + p], [x, y + p]])).astype(np.int32)
+            for g, tile in self.game.board.items():        # each tile where it lies: orange = the tile detector's box
+                quad = lat.to_camera(tile_square(tile_frame(lat, g, self._tile_off(g)), p / 2)).astype(np.int32)
                 last = g == self.game.last_cell
-                colour = (0, 255, 255) if last else (0, 165, 255) if fr is not None else (255, 255, 255)
+                colour = (0, 255, 255) if last else (0, 165, 255) if g in self.m_frames else (255, 255, 255)
                 cv2.polylines(out, [quad], True, colour, 3 if last else 1, cv2.LINE_AA)
                 org = (int(quad[0][0]) + 4, int(quad[0][1]) + 16)
                 cv2.putText(out, tile["type"], org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)

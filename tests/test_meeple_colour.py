@@ -71,6 +71,7 @@ def _tracker(scores, decided):
     tr.det = _Det(scores)
     tr.lat = None
     tr.timeline = []
+    tr.m_frames = {}
     tr._cam_point = lambda *a: [0.0, 0.0]
 
     class _G:                                              # the decision itself is past the point under test

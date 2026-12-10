@@ -66,9 +66,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
         cfg.meeple_fixes = True
     if getattr(a, "feature_fixes", False):
         cfg.feature_fixes = True
-    if getattr(a, "meeple_det_box", None):                                  # --meeple-det-box [nofit|fit]
+    if getattr(a, "meeple_det_box", False):
         cfg.meeple_det_box = True
-        cfg.meeple_det_fit = a.meeple_det_box == "fit"
     return cfg
 
 
@@ -102,9 +101,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--feature-fixes", action="store_true",
                     help="which feature a meeple claims: never one that already holds a meeple, and a pose "
                          "that could not be read when the feature was decided is read later")
-    ap.add_argument("--meeple-det-box", nargs="?", const="nofit", default=None, choices=("nofit", "fit"),
+    ap.add_argument("--meeple-det-box", action="store_true",
                     help="measure meeples in the trained tile detector's box of their tile (centre and turn, pooled "
-                         "over a few reads) instead of the lattice cell; fit: with the art alignment on top (worse on G)")
+                         "over a few reads) instead of the lattice cell")
 
 
 def main() -> None:

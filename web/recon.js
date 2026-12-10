@@ -100,6 +100,7 @@ export class BoardView {
     this.grid = false;
     this.bitmap = null;         // camera image
     this.bitmapView = null;
+    this.tiles = new Map();     // camera pane: "x,y" -> where that tile lies in the picture (see setCamera)
     this.pre = new Map();       // prerendered rotated faces at the current cell size
     this.preCell = 0;
     this.anims = [];            // {kind, x, y, t0, dur, color}
@@ -145,6 +146,13 @@ export class BoardView {
   setCamera(bitmap, view) {
     const old = this.bitmap;
     this.bitmap = bitmap; this.bitmapView = view;
+    // view.tiles: [x, y, cx, cy, degrees, box] = a tile's cell, its centre in cells, its turn, and
+    // whether that is the tile detector's box (else the lattice cell moved by the art alignment)
+    this.tiles = new Map();
+    for (const [x, y, cx, cy, deg, box] of view?.tiles || []) {
+      const a = (deg * Math.PI) / 180;
+      this.tiles.set(`${x},${y}`, { x, y, cx, cy, c: Math.cos(a), s: Math.sin(a), box });
+    }
     if (old && old !== bitmap && old.close) old.close();
     this.invalidate();
   }
@@ -189,11 +197,34 @@ export class BoardView {
     if (!g) return null;
     const r = this.canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const x = Math.floor(((e.clientX - r.left) * dpr - g.ox) / g.cell);
-    const y = Math.floor(((e.clientY - r.top) * dpr - g.oy) / g.cell);
+    const fx = ((e.clientX - r.left) * dpr - g.ox) / g.cell, fy = ((e.clientY - r.top) * dpr - g.oy) / g.cell;
+    for (const t of this.tiles.values()) {      // camera pane: the tile under the pointer, where it lies
+      const dx = fx - t.cx, dy = fy - t.cy;
+      if (Math.abs(dx * t.c + dy * t.s) <= 0.5 && Math.abs(dy * t.c - dx * t.s) <= 0.5) return [t.x, t.y];
+    }
+    const x = Math.floor(fx), y = Math.floor(fy);
     const w = this.target;
     if (!w || x < w.x || y < w.y || x >= w.x + w.w || y >= w.y + w.h) return null;
     return [x, y];
+  }
+
+  /** the square that marks cell (x, y), in cells: in the camera pane the tile where it lies in the
+      picture, else the lattice cell itself */
+  square(x, y) {
+    return this.tiles.get(`${x},${y}`) || { cx: x + 0.5, cy: y + 0.5, c: 1, s: 0 };
+  }
+  /** start a path round that square, `inset` device px inside it */
+  trace(x, y, { cell, px, py }, inset = 0) {
+    const { cx, cy, c, s } = this.square(x, y);
+    const h = cell / 2 - inset, X = px(cx), Y = py(cy), ctx = this.ctx;
+    ctx.beginPath();
+    for (const [u, v] of [[-h, -h], [h, -h], [h, h], [-h, h]]) ctx.lineTo(X + u * c - v * s, Y + u * s + v * c);
+    ctx.closePath();
+  }
+  /** top-left corner of that square, for the tags and flags drawn on it */
+  corner(x, y, { cell, px, py }) {
+    const { cx, cy } = this.square(x, y);
+    return [px(cx) - cell / 2, py(cy) - cell / 2];
   }
 
   // ---- drawing
@@ -319,7 +350,8 @@ export class BoardView {
     ctx.fillText(this.emptyText, W / 2, H / 2);
   }
 
-  drawGrid({ cell, px, py }) {
+  drawGrid(g) {
+    const { cell, px, py } = g;
     const ctx = this.ctx, w = this.target;
     ctx.strokeStyle = "rgba(255,255,255,.42)";
     ctx.lineWidth = 1;
@@ -327,6 +359,13 @@ export class BoardView {
     for (let i = 0; i <= w.w; i++) { const x = px(w.x + i) + 0.5; ctx.moveTo(x, py(w.y)); ctx.lineTo(x, py(w.y + w.h)); }
     for (let j = 0; j <= w.h; j++) { const y = py(w.y + j) + 0.5; ctx.moveTo(px(w.x), y); ctx.lineTo(px(w.x + w.w), y); }
     ctx.stroke();
+    // each tile where it lies: orange = the tile detector's box, white = the lattice cell moved by the art alignment
+    ctx.lineWidth = Math.max(1.5, cell * 0.025);
+    for (const t of this.tiles.values()) {
+      ctx.strokeStyle = t.box ? "#ffa500" : "rgba(255,255,255,.9)";
+      this.trace(t.x, t.y, g, 1);
+      ctx.stroke();
+    }
   }
 
   drawGhosts({ cell, px, py }) {
@@ -412,7 +451,8 @@ export class BoardView {
   }
 
   /** marks shared by both panes: last placed tile, low-confidence flags, highlights, hover */
-  drawMarks({ cell, px, py }) {
+  drawMarks(g) {
+    const { cell } = g;
     const ctx = this.ctx;
     const s = this.state;
     const tiles = s?.board?.tiles || [];
@@ -420,14 +460,15 @@ export class BoardView {
     // tentative tile: dashed white/ink outline + "TENTATIVE" tag (takes precedence over the last-placed ring)
     for (const t of tiles) {
       if (!t.tentative) continue;
-      const x = px(t.x), y = py(t.y);
+      const [x, y] = this.corner(t.x, t.y, g);
       const tw = Math.max(2, Math.round(cell * 0.035));
       ctx.save();
+      this.trace(t.x, t.y, g, tw);
       ctx.lineWidth = tw + 2; ctx.strokeStyle = "rgba(0,0,0,.8)";
-      ctx.strokeRect(x + tw, y + tw, cell - 2 * tw, cell - 2 * tw);
+      ctx.stroke();
       ctx.lineWidth = tw; ctx.strokeStyle = "#f4f7fb";
       ctx.setLineDash([tw * 3, tw * 2.2]);
-      ctx.strokeRect(x + tw, y + tw, cell - 2 * tw, cell - 2 * tw);
+      ctx.stroke();
       ctx.setLineDash([]);
       const fs = Math.max(9, Math.round(cell * 0.13));
       ctx.font = `800 ${fs}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
@@ -442,18 +483,20 @@ export class BoardView {
     }
     const last = tiles.find((t) => t.last && !t.tentative);
     if (last) {
-      const x = px(last.x), y = py(last.y);
+      this.trace(last.x, last.y, g, lw / 2);
       ctx.lineWidth = lw + 2; ctx.strokeStyle = "rgba(0,0,0,.75)";
-      ctx.strokeRect(x + lw / 2, y + lw / 2, cell - lw, cell - lw);
+      ctx.stroke();
       ctx.lineWidth = lw; ctx.strokeStyle = this.colors[last.player] || "#ffcf5a";
-      ctx.strokeRect(x + lw / 2, y + lw / 2, cell - lw, cell - lw);
+      ctx.stroke();
+      this.trace(last.x, last.y, g, lw * 1.4);
       ctx.lineWidth = Math.max(1, lw / 3); ctx.strokeStyle = "#fff";
-      ctx.strokeRect(x + lw * 1.4, y + lw * 1.4, cell - lw * 2.8, cell - lw * 2.8);
+      ctx.stroke();
     }
     // conf < 0.5: amber corner flag with "?"
     for (const t of tiles) {
       if (!(typeof t.conf === "number" && t.conf < 0.5)) continue;
-      const x = px(t.x) + cell, y = py(t.y), f = Math.max(16, Math.round(cell * 0.3));
+      const [x0, y] = this.corner(t.x, t.y, g);
+      const x = x0 + cell, f = Math.max(16, Math.round(cell * 0.3));
       ctx.fillStyle = "#ffb020";
       ctx.beginPath(); ctx.moveTo(x - f, y); ctx.lineTo(x, y); ctx.lineTo(x, y + f); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 1.5; ctx.stroke();
@@ -465,16 +508,19 @@ export class BoardView {
     for (const [hx, hy] of this.highlight) {
       ctx.lineWidth = lw + 1; ctx.strokeStyle = "#fff";
       ctx.fillStyle = "rgba(255,255,255,.14)";
-      ctx.fillRect(px(hx), py(hy), cell, cell);
-      ctx.strokeRect(px(hx) + lw / 2, py(hy) + lw / 2, cell - lw, cell - lw);
+      this.trace(hx, hy, g);
+      ctx.fill();
+      this.trace(hx, hy, g, lw / 2);
+      ctx.stroke();
     }
     if (this.hover) {
       const [hx, hy] = this.hover;
-      const x = px(hx), y = py(hy);
+      const [x, y] = this.corner(hx, hy, g);
+      this.trace(hx, hy, g, 1);
       ctx.lineWidth = lw + 2; ctx.strokeStyle = "rgba(0,0,0,.8)";
-      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+      ctx.stroke();
       ctx.lineWidth = lw; ctx.strokeStyle = "#7fe3ff";
-      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+      ctx.stroke();
       const dpr = window.devicePixelRatio || 1;
       this.label(`${hx},${hy}`, x + lw * 2, y + cell - lw * 2 - 6 * dpr, "#7fe3ff", Math.max(11 * dpr, cell * 0.15));
     }

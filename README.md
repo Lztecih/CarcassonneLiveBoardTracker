@@ -135,7 +135,7 @@ your own video, and the trained classifier and detector are skipped until you tr
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (281 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (282 tests).
 
 ## Credits
 

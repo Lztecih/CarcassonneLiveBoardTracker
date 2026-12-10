@@ -40,6 +40,7 @@ class _Late(MeepleMixin):
         self.looks = list(looks)
         self.t = 100.0
         self.timeline = []
+        self.m_frames = {}
         self.decided = []
 
     def _pose_readable(self, cell, colour=None):

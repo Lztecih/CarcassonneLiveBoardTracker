@@ -29,6 +29,16 @@ WEB_DIR = os.path.join(ROOT, "web")
 TILES_JSON = os.path.join(ROOT, "carcassonne", "tiles.json")
 
 
+class FreshFiles(StaticFiles):
+    """The page's files, checked with the server on every load: an edited script is never
+    served stale from the browser's cache."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
 class StateHub:
     """Holds the latest state (and camera frame) and fans states out to WebSocket clients."""
 
@@ -258,7 +268,7 @@ class VisionRunner:
                     ok2, buf = cv2.imencode(".jpg", tracker.annotate(frame), [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if ok2:
                         self.hub.set_frame(buf.tobytes())
-                    bv = tracker.board_view(frame, marks=cfg.meeple_det_box)   # the detector's boxes drawn on it
+                    bv = tracker.board_view(frame)
                     if bv is not None:
                         seq += 1
                         ok3, buf = cv2.imencode(".jpg", bv[0], [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -300,7 +310,7 @@ def create_app(hub: StateHub | None = None, mode: str = "idle", speed: float = 1
     art_cache: dict = {}
     app.state.sim = sim
     if os.path.isdir(WEB_DIR):
-        app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+        app.mount("/static", FreshFiles(directory=WEB_DIR), name="static")
 
     @app.get("/")
     async def index():

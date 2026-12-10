@@ -17,6 +17,7 @@ pool over several looks.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -66,17 +67,23 @@ def paste(dst: np.ndarray, src: np.ndarray, a: int, b: int) -> None:
         dst[ya:yb, xa:xb] = src[ya - b:yb - b, xa - a:xb - a]
 
 
+class TileBox(NamedTuple):
+    """Where the tile detector found a tile (meeple_det_box): its centre off the centre of
+    its lattice cell (board px) and its turn in the board frame (degrees)."""
+    dx: float
+    dy: float
+    angle: float
+
+
 def tile_frame(lat: Lattice, cell: tuple[int, int], off: tuple) -> tuple[float, float, float, float]:
     """Centre (board px) and turn (cos, sin of the tile's x-axis in the board frame) of the
-    tile at `cell` placed by `off`: (dx, dy) = shift of the whole square off its lattice cell
-    (no turn), or (dx, dy, angle_deg) = shift of its centre off the cell centre and turn
-    (meeple_det_box: the tile detector's box)."""
+    tile at `cell` placed by `off`: a TileBox, or (dx, dy) = the lattice cell shifted, not turned."""
     tx, ty = lat.cell_xy(*cell)
     h = lat.pitch / 2
-    if len(off) < 3:
+    if not isinstance(off, TileBox):
         return tx + off[0] + h, ty + off[1] + h, 1.0, 0.0
-    a = np.radians(off[2])
-    return tx + off[0] + h, ty + off[1] + h, float(np.cos(a)), float(np.sin(a))
+    a = np.radians(off.angle)
+    return tx + off.dx + h, ty + off.dy + h, float(np.cos(a)), float(np.sin(a))
 
 
 def to_tile(x, y, frame: tuple, p: float):
@@ -85,6 +92,18 @@ def to_tile(x, y, frame: tuple, p: float):
     cx, cy, c, s = frame
     X, Y = x - cx, y - cy
     return (X * c + Y * s) / p + 0.5, (-X * s + Y * c) / p + 0.5
+
+
+def from_tile(u, v, frame: tuple, p: float):
+    """(u, v) in the tile given by frame -> board point(s): the inverse of to_tile."""
+    cx, cy, c, s = frame
+    return cx + ((u - 0.5) * c - (v - 0.5) * s) * p, cy + ((u - 0.5) * s + (v - 0.5) * c) * p
+
+
+def tile_square(frame: tuple, half: float) -> np.ndarray:
+    """Corners (4 x 2) of the square of half-side `half`, centred and turned as frame (cx, cy, cos, sin)."""
+    cx, cy, c, s = frame
+    return np.array([[-half, -half], [half, -half], [half, half], [-half, half]]) @ np.array([[c, s], [-s, c]]) + (cx, cy)
 
 
 def paste_turned(dst: np.ndarray, src: np.ndarray, cx: float, cy: float, c: float, s: float, scale: float) -> None:
@@ -184,6 +203,17 @@ class MeepleDetector:
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
 
+    def cloth_coloured(self, colour: str, table_lab: np.ndarray | None) -> bool:
+        """Does the table cloth look at least as much like this meeple colour as the meeple
+        itself, by the score its outline is cut with?  (A blue figure on a blue cloth does.)
+        Where such a figure meets the table its outline is the cloth's."""
+        own = self.lab.get(colour)
+        if own is None or table_lab is None:
+            return False
+        lab = np.clip(np.array([[table_lab, own]], np.float32), 0, 255).astype(np.uint8)
+        sc = self._figure_score(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), colour)
+        return bool(sc[0, 0] >= sc[0, 1])
+
     def _figure_score(self, big_bgr: np.ndarray, colour: str) -> np.ndarray:
         """How much each pixel looks like the meeple colour (higher = more), for outlining."""
         lab = cv2.cvtColor(big_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
@@ -269,7 +299,7 @@ class MeepleDetector:
     def detect(self, board_bgr: np.ndarray, lat: Lattice, cells: dict[tuple[int, int], tuple[float, float]],
                differs: dict[tuple[int, int], np.ndarray] | None = None) -> list[Meeple]:
         """cells: lattice cell -> (dx, dy) fine offset of that tile in board pixels (0,0 if unknown),
-        or (dx, dy, angle_deg): offset of its centre and its turn (meeple_det_box, see tile_frame).
+        or a TileBox: the tile where the tile detector found it (meeple_det_box, see tile_frame).
 
         differs: optional per-cell boolean image (any size, covering exactly the tile)
         marking where the camera does NOT look like the tile's own artwork.  A meeple
@@ -296,7 +326,7 @@ class MeepleDetector:
                     continue
                 off = cells[(i, j)]
                 side = int(round(p))
-                if len(off) > 2:                          # (meeple_det_box) a turned tile: its gate turned with it
+                if isinstance(off, TileBox):              # a turned tile: its gate turned with it
                     fx, fy, c_, s_ = tile_frame(lat, (i, j), off)
                     big = cv2.dilate(cv2.resize(d.astype(np.uint8), (side, side), interpolation=cv2.INTER_NEAREST),
                                      np.ones((3, 3), np.uint8))
@@ -322,11 +352,10 @@ class MeepleDetector:
         on_board = np.zeros(lab.shape[:2], np.uint8)
         for (i, j), off in cells.items():
             g = int(0.04 * p)
-            if len(off) > 2:                              # (meeple_det_box) the turned square, grown alike
+            if isinstance(off, TileBox):                  # the turned square, grown alike
                 fx, fy, c_, s_ = tile_frame(lat, (i, j), off)
-                h_ = p / 2 + g
-                sq = np.array([[-h_, -h_], [h_, -h_], [h_, h_], [-h_, h_]]) @ np.array([[c_, s_], [-s_, c_]])
-                cv2.fillConvexPoly(on_board, np.round(sq + (fx - x0, fy - y0)).astype(np.int32), 1)
+                sq = tile_square((fx - x0, fy - y0, c_, s_), p / 2 + g)
+                cv2.fillConvexPoly(on_board, np.round(sq).astype(np.int32), 1)
                 continue
             dx, dy = off
             cx, cy = lat.cell_xy(i, j)
@@ -391,7 +420,7 @@ class MeepleDetector:
         if cell is None:
             return None
         ys, xs = np.nonzero(lbl[by:by + bh, bx:bx + bw] == k)
-        if len(cells[cell]) > 2:                          # (meeple_det_box) in the turned tile's own frame
+        if isinstance(cells[cell], TileBox):              # in the turned tile's own frame
             fr = tile_frame(lat, cell, cells[cell])
             u, v = to_tile(cx, cy, fr, p)
             u, v = float(np.clip(u, 0.0, 1.0)), float(np.clip(v, 0.0, 1.0))
@@ -448,7 +477,7 @@ class MeepleDetector:
             for j in (j0 - 1, j0, j0 + 1):
                 if (i, j) not in cells:
                     continue
-                if len(cells[(i, j)]) > 2:                # (meeple_det_box) measured in the turned tile's frame
+                if isinstance(cells[(i, j)], TileBox):    # measured in the turned tile's frame
                     u, v = to_tile(cx, cy, tile_frame(lat, (i, j), cells[(i, j)]), lat.pitch)
                     d = max(abs(u - 0.5), abs(v - 0.5))
                 else:

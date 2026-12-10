@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from vision.grid import Lattice
-from vision.meeples import DEFAULT_LAB, MeepleDetector, paste, paste_turned, tile_frame, to_tile
+from vision.meeples import DEFAULT_LAB, MeepleDetector, TileBox, from_tile, paste, paste_turned, tile_frame, tile_square, to_tile
 from vision.tracker import TrackerConfig
 from vision.tracking.meeples import MeepleMixin
 
@@ -28,15 +28,13 @@ def _blue_disc(bgr, x, y, r):
 
 
 def _point(frame, u, v):
-    """Board point of (u, v) in the tile frame (cx, cy, cos, sin)."""
-    cx, cy, c, s = frame
-    return cx + ((u - 0.5) * c - (v - 0.5) * s) * P, cy + ((u - 0.5) * s + (v - 0.5) * c) * P
+    return from_tile(u, v, frame, P)
 
 
 def test_unturned_box_is_the_old_frame():
     lat = _lat(4 * P, 4 * P)
     a = tile_frame(lat, (1, 2), (3.0, -2.0))
-    b = tile_frame(lat, (1, 2), (3.0, -2.0, 0.0))
+    b = tile_frame(lat, (1, 2), TileBox(3.0, -2.0, 0.0))
     assert np.allclose(a, b) and np.allclose(a, (P + 3.0 + P / 2, 2 * P - 2.0 + P / 2, 1.0, 0.0))
     u, v = to_tile(np.array([P + 3.0 + 15.0]), np.array([2 * P - 2.0 + 45.0]), a, P)
     assert np.allclose([u[0], v[0]], [15.0 / P, 45.0 / P])  # (x - corner) / pitch, as before
@@ -44,7 +42,7 @@ def test_unturned_box_is_the_old_frame():
 
 def test_turned_frame_uv():
     lat = _lat(4 * P, 4 * P)
-    fr = tile_frame(lat, (1, 1), (4.0, 2.0, 10.0))
+    fr = tile_frame(lat, (1, 1), TileBox(4.0, 2.0, 10.0))
     for u, v in ((0.5, 0.5), (0.8, 0.25), (0.1, 0.9)):
         x, y = _point(fr, u, v)
         uu, vv = to_tile(x, y, fr, P)
@@ -52,6 +50,12 @@ def test_turned_frame_uv():
     # the tile's x-axis points 10 degrees below the board's x-axis (y down)
     x, y = _point(fr, 1.0, 0.5)
     assert abs(np.degrees(np.arctan2(y - fr[1], x - fr[0])) - 10.0) < 1e-9
+
+
+def test_tile_square_is_the_tile_corners():
+    fr = tile_frame(_lat(300, 300), (1, 1), TileBox(4.0, 2.0, 10.0))
+    want = [_point(fr, u, v) for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    assert np.allclose(tile_square(fr, P / 2), want)
 
 
 def test_paste_turned_unturned_matches_paste():
@@ -75,7 +79,7 @@ def test_paste_turned_writes_only_the_turned_square():
 
 def test_detector_measures_in_the_turned_frame():
     lat = _lat(3 * P, 3 * P)
-    off = (5.0, -3.0, 8.0)
+    off = TileBox(5.0, -3.0, 8.0)
     fr = tile_frame(lat, (1, 1), off)
     bgr = _board(3 * P, 3 * P)
     _blue_disc(bgr, *_point(fr, 0.75, 0.3), 9)
@@ -93,7 +97,7 @@ def test_turned_gate_follows_the_tile():
     """The `differs` gate is cut in the tile's frame: pasted turned, it must still cover the figure
     where the tile's frame says it stands (gate True there: found; False: the tile's own art)."""
     lat = _lat(3 * P, 3 * P)
-    off = (6.0, 4.0, -12.0)
+    off = TileBox(6.0, 4.0, -12.0)
     fr = tile_frame(lat, (1, 1), off)
     bgr = _board(3 * P, 3 * P)
     _blue_disc(bgr, *_point(fr, 0.85, 0.82), 8)            # near a corner of the turned tile
@@ -107,7 +111,7 @@ def test_turned_gate_follows_the_tile():
 def test_owner_by_the_turned_frame():
     """A figure beyond the upright cell's corner but inside the turned tile belongs to it."""
     lat = _lat(4 * P, 4 * P)
-    off = (0.0, 0.0, 20.0)
+    off = TileBox(0.0, 0.0, 20.0)
     fr = tile_frame(lat, (1, 1), off)
     x, y = _point(fr, 0.5, -0.1)                           # just past the turned tile's top side
     assert MeepleDetector._owner(x, y, lat, {(1, 1): off}) == (1, 1)

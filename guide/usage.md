@@ -37,10 +37,11 @@ In `video` and `camera` modes the server also takes the tracker options of
 - **Stage** (default when a camera is present): the camera, straightened onto the grid,
   beside what the system read, at the same cell size, plus a side panel with the 24 tile
   types left in the bag, scores as `banked (projected)` and meeples in hand. A `?` flag
-  marks tiles the system is unsure of. `G` toggles a grid on the camera.
-  With `--meeple-det-box` the camera also shows the square each tile's meeples are
-  measured in (orange: the detector's box, white: the lattice cell) and the meeples found
-  on the last look (magenta).
+  marks tiles the system is unsure of. Pointing at a tile outlines it on the camera where
+  the tile lies in the picture, not on its grid cell: with `--meeple-det-box` the outline
+  is the tile detector's box, without it the cell moved by the fit to the art. `G` toggles
+  the grid on the camera, and with it every tile's square (orange: the detector's box,
+  white: the moved grid cell).
   The newest tile is drawn with a dashed outline and a TENTATIVE tag until its turn is
   really over (players often try a spot and move the tile); points it would score show as
   `+N pending` next to the player's score and are banked when it is confirmed. A banner
@@ -70,8 +71,7 @@ Laid out for a full-screen 16:9 display.
 
 **Why the cloth must be plain.** The classical route takes the most common colour in the play area as
 the cloth and cuts everything else out by colour distance, so it assumes one background colour. This
-was checked in software only: the cloth pixels of 20 real frames of game I were replaced by a pattern
-(`scripts/cloth_test.py`, `scripts/cloth_check.py`, `scripts/cloth_mat.py`). Share of cells read right
+was checked in software only: the cloth pixels of 20 real frames of game I were replaced by a pattern. Share of cells read right
 (F1), classical route / trained detector: blue cloth as filmed 0.989 / 0.994, diagonal stripes
 0.571 / 0.972, red-white checks 0.611 / 0.971, bare wood grain 0.910 / 0.991. A small blue mat on a
 wooden table hurts both: with one tile of mat round the board 0.921 / 0.875, with 0.6 tile 0.081 / 0.873.
@@ -349,9 +349,8 @@ turned by 1.0 degree (6.2 at most). With this option the square is the detector'
 
 ![The square each tile's meeples are measured in](img/meeple_boxes.jpg)
 
-*The dashboard's camera view with the option on: orange is the detector's box of each tile,
-magenta a meeple found on the last look. A tile still measured in its lattice cell is drawn
-white.*
+*Game G, the camera straightened onto the grid: orange is the detector's box of each tile,
+magenta a meeple found on the last look.*
 
 - **Where the box comes from.** One pass of the tile detector over the play area gives a
   centre and a turn for every tile; the size stays the lattice pitch. Tiles do not move
