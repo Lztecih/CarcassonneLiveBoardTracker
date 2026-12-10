@@ -28,13 +28,14 @@ In `video` and `camera` modes the server also takes the tracker options of
   and a pose that could not be read when the feature was decided is read again later (off
   by default; see "Which feature a meeple claims").
 - `--meeple-det-box` measure a tile's meeples in the tile detector's box of that tile (its
-  centre and turn) instead of the lattice cell (off by default; see "Meeples measured on
-  the tile itself").
+  centre and turn) instead of the lattice cell, and refuse a blue blob that lies mostly
+  beside its tile (off by default; see "Meeples measured on the tile itself").
 - `--refuse-orange-figures` never place a yellow figure that is as orange as the flat discs
   a broadcast draws over the board (off by default; see "Drawn graphics are not meeples").
 - `--claim-fixes` a claim made and taken back on the spot is also worked out for a tile
-  that was read late, and is kept when the order of play is re-decided elsewhere (off by
-  default; see "Claims made and taken back on the spot").
+  that was read late, is kept when the order of play is re-decided elsewhere, and is
+  judged again when a tile is re-labelled after its turn (off by default; see "Claims made
+  and taken back on the spot").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -530,6 +531,17 @@ lost such a claim:
   off. H lost yellow's 2-point road at 1282 s that way. Over the 319 stored runs of G, H,
   B and D this rule dropped a claim in 31 runs, each time this one, each time wrongly. With
   the option a claim is dropped only on a tile whose placer changed.
+- **A tile re-labelled after its turn.** A tile misread when it is laid can be corrected
+  minutes later, once its neighbours pin it down. The claim of its turn had been judged on
+  the wrong tile. I move 55: yellow's tile was read as a monastery tile, because the tile
+  above it was read a quarter turn off. 200 s later both were corrected, the tile became
+  a city edge that closes a 4-point city, and nobody was given the claim. With the option,
+  a correction has the claims of every closed turn whose road or city reaches a corrected
+  tile judged again on the corrected board: a claim now due is added at that turn, and one
+  whose feature is no longer finished is taken back. Labels that flip back and forth end
+  with the claims of the last. On I this gives move 55 and yellow's true 107 (before:
+  103). On G, H, B, C, D and E no claim changes; D's one late correction touches no turn
+  with a claim to give or take.
 
 Same settings as above (without `--refuse-orange-figures`), before -> after adding
 `--claim-fixes`; one row per game:
@@ -590,6 +602,27 @@ detector's box and on the lattice cell:
 - The second fix changes no move in any game: a few candidates are dropped at other
   moments and some sightings come 0.25 to 10 s earlier or later.
 - Tiles read: 72 of 72, none wrong, in all twelve runs.
+
+Two things showed only when games C, E and I were run with both fixes:
+
+- **A blue blob beside the tile was booked as a farmer** (I move 50; fixed, with
+  `--meeple-det-box`). The colour mask is taken a little beyond each tile (4 %), where the
+  dark seam between tiles and the cloth past a rounded corner lie. For blue on the blue
+  cloth those pass as figure colour. With boxes that no longer go stale, two looks of such
+  a blob in a row, 80 to 86 % of it outside the tile, were enough for a figure. A blob of
+  the cloth's own colour with more than half of its pixels outside its tile is now
+  refused. Over the 62 blue figures known to be real in seven games the largest share
+  outside is 27 %. Yellow is never judged this way: a real yellow knight stands on a seam
+  with 44 to 54 % outside. Game I: move 50 right, no false figure; no figure lost in G, H,
+  B, C, D or E.
+- **C and E each lose a blue farmer to the second fix** (not fixed). On C a farmer at the
+  end of a road is booked on the road: blue 105 -> 96 (true 105). On E a farmer beside a
+  city is booked in the city: blue 116 -> 101 (true 116). The fix is kept all the same.
+  Measured against the tile's art on C, E and I, the box now lies closer to the tile (off
+  by 1.3 to 1.5 px in the median; before, 1.5 to 1.9 px). On E the earlier right answer
+  came from a box that was 6 to 7 px off: the tracker dropped the figure as "tile unlike
+  its art" and read it again. What is left is the blue farmer whose pose cannot be read
+  (README, Limits).
 
 Limits: each variant ran once. B and D have no turn list, so their moves were compared
 between runs only. A small board that is turned by hand without being slid keeps its old

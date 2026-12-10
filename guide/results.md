@@ -7,31 +7,83 @@
 Every game run once with the options of the README's command: `--clock placer
 --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes
 --meeple-det-box --refuse-orange-figures --claim-fixes`. Each row is a game. The columns are
-the tiles read right at the end of the game, the whole moves right (only G, H and I have a
-turn-by-turn key), the final score as read beside the true one, and the meeples right
-against a hand-made list of the meeples on the board at one moment (only B and D have one
-that was checked here).
+the tiles read right at the end of the game, the whole moves right (G, H, I and J have a
+turn-by-turn key), the final score as read beside the true one (yellow first), and the
+meeples right against a hand-made list of the meeples on the board at one moment.
 
 | game | tiles | whole moves | final score, read (true) | meeples at one moment |
 |---|---|---|---|---|
 | G | 72 / 72 | 69 / 71 | 75–104 (75–104) | – |
 | H | 72 / 72 | 71 / 71 | 123–79 (123–79) | – |
-| I, held out | 72 / 72 | 69 / 71 | 103–96 (107–96) | – |
+| I | 72 / 72 | 71 / 71 | 107–96 (107–96) | – |
+| J, the test | 72 / 72 | 66 / 71 | 95–85 (111–86 under the rules) | 11 of 13 at 1490 s |
+| A | 70 / 70 | no key | 98–101 (98–98) | – |
 | B | 72 / 72 | no key | 103–83 (99–83) | 13 of 13 at 1920 s |
+| C | 72 / 72 | no key | 78–96 (73–105) | 12 of 14 at 1452 s |
 | D | 72 / 72 | no key | 117–79 (111–84 in the broadcast's box) | 11 of 14 at 1633 s |
+| E | 71 / 71 | no key | 91–101 (91–116) | 12 of 13 at 1848 s |
+
+G, H and I together: 211 of 213 whole moves. They were used to build the system. J was
+not: 66 of 71.
 
 - **G.** Both misses are one knight on a part of a tile the camera never shows.
-- **I** was run once for the last set of changes (`--refuse-orange-figures`, `--claim-fixes`
-  and the two fixes to how the detector's boxes are used) and came out at 69, down from 70.
-  One miss is the old one, an instant claim that was not inferred. The other is new: a blue
-  farmer the key does not have. It has not been traced, because looking into it would be
-  tuning on the held-out game. The same changes took G from 68 to 69 and left H at 71, so
-  the three games together stay at 209 of 213.
+- **I** was the test game until this round, at 69 of 71. Its two misses were then opened
+  and traced, which makes it a building game from here on.
+  - Move 55, an instant claim not worked out: the tile was misread when laid and
+    corrected 200 s later, and the claim of its turn was never judged again. Fixed
+    (`--claim-fixes`).
+  - Move 50, a blue farmer the key does not have: a blob of seam and cloth beside the
+    tile's corner. Fixed (`--meeple-det-box`). Both are described in [usage.md](usage.md).
+- **J** is the new test game: round 1 of the same broadcast, the only game of it not yet
+  used. Its keys were made by eye without running any part of the tracker, and the
+  tracker ran on it once, after the fixes above. The picture comes to the table three
+  moves in. This round has no score box, so the key's ten instant claims were worked out
+  from the players' own score track.
+  - The tile and the player are right on all 71 moves. Whole moves: 64 of the 68 on
+    camera, 2 of the 3 before it.
+  - **Move 1, off camera.** Yellow's instant claim of a 4-point city. A turn that was not
+    watched gets no claim.
+  - **Move 30.** The tile finishes blue's road and a second, 2-point road nobody holds.
+    Blue had a meeple in hand and, by the key, let it go. The tracker assumed the claim:
+    2 points too many for blue.
+  - **Moves 53 and 67.** Yellow's farmer lies across the border between its tile and the
+    tile below. It is booked as a farmer in the right field at first. Later it is measured
+    on the lower tile now and then. When the road on its own tile was finished at move 67
+    and the figure was not found there for a moment, it was taken for that road's thief,
+    which cancelled the claim correctly assumed for move 67. The points come out the same
+    and the farmer is found again on the lower tile, but both moves are wrong.
+  - **Move 62.** A blue figure at the end of a road, on the border to the next tile. The
+    key has a thief. The tracker booked a thief, then changed it to a farmer: a blue
+    figure's pose cannot be read, so the footprint decided. Blue loses the road's 3
+    points, and the big field now holds two blue farmers against one yellow, so its 12
+    points go to blue alone.
+  - **Score.** Read 95–85. The key replayed under the rules gives 111–86: yellow's 16
+    are the 4 of move 1 and the 12 of that field. The players' own score track ends near
+    98–86, so they did not give yellow the 12 either. Two readings fit, neither fully:
+    the players mis-scored a field both held, or the figure of move 62 was a farmer as
+    the tracker has it (the key's author was unsure of it), and then blue's 3 points for
+    the road do not fit the track. Not settled.
+  - **Meeples at 1490 s:** the two that differ are the yellow farmer, booked on the lower
+    of its two tiles in the same field, and the blue figure of move 62.
+  - **No miss comes from a broadcast graphic**, though the commentators drew over this
+    game as well (magenta lines, a grid overlay, a meeple pictogram).
+  - The whole-game decoder adds four moves it marks unknown, from tiles the players
+    parked beside the board, and says itself that 75 moves cannot be. The 71 real moves
+    score the same with and without it.
+  - Two faults in the scoring tools showed on J and were fixed after the run, without
+    running the tracker again: the decoder stopped with an error when several tiles are
+    first seen in one frame, and the comparison could not print a key entry with no time.
+- **A.** Blue has 3 points too many, which was not traced. The key is the board two tiles
+  before the end, so 70 tiles are checked.
 - **B.** The play area used to take in the broadcast's bottom band, where a name banner
   hides part of a tile. Drawn short of it (`--roi 680,60,1360,1020`), the tile is read at
   its turn with the knight on it, and a city that was scored as a tie goes to one player:
   103–95 became 103–83. The 4 points still too many are an instant claim of a 4-point city
   that the tracker assumed and that was not made.
+- **C and E.** On each, one blue farmer lying next to a road (C) or a city (E) is booked
+  on it: blue has 9 too few on C and 15 too few on E. Before the detector's boxes were
+  kept in the camera picture both were right, by a box that had gone stale
+  ([usage.md](usage.md)).
 - **D.** One player has 6 points too many, booked at 1592 s; the broadcast's score box may
   have stopped following by then, which was not verified. The other has 5 too few: a blue
   farmer lying in a field was read as standing and booked on the road beside it. The three

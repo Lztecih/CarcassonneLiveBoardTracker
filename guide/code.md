@@ -37,10 +37,11 @@ No public labelled dataset of photographed Carcassonne tiles exists, so:
 
 - `data/reference/` — reference tile art (2014 and 2021 editions) used as templates.
   Publisher artwork, here for local recognition only: do not redistribute.
-- `data/footage/` — test footage (20th World Championship 2026, top-down, eight games).
+- `data/footage/` — test footage (20th World Championship 2026, top-down, nine games; J
+  is the test game, run only to report a result).
   Broadcast footage for local evaluation only: do not redistribute.
 - `data/gt/` — hand-made answer keys per game: final board, scores over time, meeples at
-  the end, and for games G, H and I every turn (`*_turns.json`).
+  the end, and for games G, H, I and J every turn (`*_turns.json`).
 - `data/det/` — frames and labels for the tile detector (real games and synthetic boards).
 - `data/snapshots/` — frozen copies of the code each reported run was made with. `n17` is `n16` with unused
   code removed (all eight games give the same output as before); `n18` adds the chess clock and gives the
