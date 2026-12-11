@@ -1,8 +1,8 @@
 """Shared bits for the per-tile detector (vision/det_*.py): games, frames, answer keys, the classical reader,
 and best_offset, which the compare tools also use to align a read board with an answer key.
 
-Games I and J are never listed here: no model is trained or validated on them (J is the test of the
-whole system, as I was before it).
+Games I and J are never listed here: no model is trained or validated on them (each was the clean
+test of the whole system in its turn).
 Split for the detector: train A, C, D, E; validation G; test H.  B is kept out of training
 and used only for the robustness set (pushed board).
 """

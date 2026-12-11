@@ -318,8 +318,9 @@ function renderScores(s) {
 }
 
 // ---- a game joined in progress: the tracker counts points from the first move it watched
-// (meta.joined_after moves were already on the table), so a score is shown as "+58", never as a total
-function scoresFrom(s) { const n = s?.meta?.joined_after | 0; return n > 0 ? n + 1 : 0; }
+// (meta.joined_after moves were already on the table), so a score is shown as "+58", never as a total -
+// unless the players' own score track was read at the join (meta.score_base): then the scores are totals
+function scoresFrom(s) { const n = s?.meta?.joined_after | 0; return n > 0 && !s.meta.score_base ? n + 1 : 0; }
 function pts(v, from) { return from ? `+${v}` : String(v); }
 function setSince(node, from) {
   if (!node) return;

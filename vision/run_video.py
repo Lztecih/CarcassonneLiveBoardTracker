@@ -48,6 +48,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
         cfg.meeple_cnn_model = None if a.meeple_cnn == DEFAULT_WEIGHTS else a.meeple_cnn
     if getattr(a, "clock_roi", None):
         cfg.clock_roi = tuple(int(v) for v in a.clock_roi.split(","))
+    if getattr(a, "score_track", None):
+        cfg.score_track = tuple(int(v) for v in a.score_track.split(","))
     if getattr(a, "read_past_roi", None):
         cfg.read_past_roi = float(a.read_past_roi)
     if getattr(a, "read_partial", None):
@@ -90,6 +92,9 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--det", default="", help="trained-detector steps to switch on: gate,locate,snap")
     ap.add_argument("--clock", default="", help="chess-clock uses to switch on: placer (two players, seats needed)")
     ap.add_argument("--clock-roi", default=None, help="search box for the chess clock in camera pixels: x0,y0,x1,y1")
+    ap.add_argument("--score-track", default=None,
+                    help="rough box round the players' own score track in camera pixels: x0,y0,x1,y1. A game joined in "
+                         "progress then starts from the points the track shows")
     ap.add_argument("--resume", default=None, help="folder written by --save: start from that game, board to be re-found")
     ap.add_argument("--read-past-roi", type=float, default=0.0,
                     help="read tiles beside the board up to this many tile widths beyond --roi (0 = off; try 1)")
@@ -182,7 +187,9 @@ def main() -> None:
     print(f"tiles on board: {len(g.board)}   bag: {st['bag']['remaining']}   turn {st['turn']['number']}")
     for p in st["players"]:
         print(f"  {p['name']:18s} score {p['score']:3d}  projected {p['projected']:3d}  meeples left {p['meeples_left']}")
-    if tr.joined_after:
+    if tr.joined_after and tr.score_base is not None:
+        print(f"  the camera joined after move {tr.joined_after}: the scores start from the players' score track as it stood then, {tr.score_base}")
+    elif tr.joined_after:
         print(f"  the camera joined after move {tr.joined_after}: these are points since move {tr.joined_after + 1}, not totals")
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)

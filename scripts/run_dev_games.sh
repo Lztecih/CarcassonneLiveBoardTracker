@@ -5,8 +5,7 @@
 #   DET=gate,locate,snap scripts/run_dev_games.sh d1   # same, with the trained per-tile detector switched on
 #   CLOCK=placer scripts/run_dev_games.sh k1   # same, reading the chess clock beside the board
 #   EXTRA="--read-past-roi 1 --meeple-fixes" scripts/run_dev_games.sh x1   # any other option of vision.run_video
-# Games H and I (development games since their clean tests) run only when named.
-# Game J is the test game: run it to report a result, never to choose a setting or a threshold.
+# Games H, I and J (development games since their clean tests) run only when named.
 cd "$(dirname "$0")/.." || exit 1
 TAG=${1:?usage: run_dev_games.sh TAG [games...]}; shift
 GAMES=${*:-g e d a b c}
@@ -36,9 +35,11 @@ for g in $GAMES; do
     i) # the true first player is yellow; blue,yellow is passed on purpose (as in the clean test, data/runs/i_test1.json)
        $PY -u -m vision.run_video data/footage/wc2026_r/game_i_4fps.mp4 --start 300 --end 2190 --roi 650,0,1800,1010 $P $X \
          --checkpoints "$(seq_ 360 1981 60),2045,2160" --out data/runs/i_$TAG.json > data/runs/i_$TAG.log 2>&1 ;;
-    j) # the test game: the picture comes to the table three moves in; the true first player is yellow and
-       # blue,yellow is passed on purpose; same play area as H and I (the same table of the same broadcast)
+    j) # the picture comes to the table three moves in: the game starts from the players' own score track
+       # (--score-track, the card left of the board); the true first player is yellow and blue,yellow is passed
+       # on purpose; same play area as H and I (the same table of the same broadcast)
        $PY -u -m vision.run_video data/footage/wc2026_r/game_j_4fps.mp4 --start 42 --end 1935 --roi 650,0,1800,1010 $P $X \
+         --score-track 410,380,685,775 \
          --checkpoints "$(seq_ 100 1461 60),1490,1530" --out data/runs/j_$TAG.json > data/runs/j_$TAG.log 2>&1 ;;
     *) echo "unknown game: $g" >&2 ;;
   esac

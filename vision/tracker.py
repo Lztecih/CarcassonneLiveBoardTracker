@@ -159,6 +159,10 @@ class TrackerConfig:
                                                          # I (4,4) 1877.5 s: B0 -> E0 closes yellow's 4-point city of turn 55
     clock: frozenset = frozenset()                       # chess-clock uses switched on: placer (empty: no reader)
     clock_roi: tuple | None = None                       # search box for the clock in camera pixels (None: whole frame)
+    # Rough box (x0, y0, x1, y1, camera pixels) round the players' own score track beside the board.  Given, the
+    # track is read once a second (timeline `track`), and a game joined in progress starts from the points it
+    # shows instead of from nothing (game J, joined three moves in: yellow 4, blue 0 - see TurnMixin._base_from_track).
+    score_track: tuple | None = None
     clock_back: float = 1.5                              # clock sampled this long before a tile's first read (G: 61/66 right
                                                          # 0.5-3 s before, 44/66 at the first read, 58/66 4 s before)
     source: str = "video"
@@ -277,6 +281,11 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.cleanup = False                             # the table is being cleared: nothing new is played
         self.edge_sides: set = set()                     # sides of the play area the board runs into
         self.pre_join: set = set()                       # tiles already down when the game was first found (see joined_after)
+        self.track_reader = None                         # vision.scoretrack.ScoreTrack, made on first use (cfg.score_track)
+        self.track_read_t = -1e9
+        self.track_at: dict = {}                         # colour -> {points, since, last, settled}: what the score track shows
+        self.score_base: dict | None = None              # late join: points per player the track showed from before the camera came
+        self._banked, self.banked_t = None, -1e9         # the engine's scores as last seen, and when they last changed
         self.timeline: list[dict] = []                   # what was detected and when (for evaluation)
         self.clock_reader = None                         # vision.clock.ClockReader, made on the first frame if cfg.clock
         self.clock_map: dict | None = None               # display -> player (None: clock off / not set up yet)
@@ -320,6 +329,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         if g and g.phase == "draw" and g.final is None and len(g.board) >= 72 \
                 and t - self.last_place_t >= self.cfg.final_after:
             self._game_over("all tiles down")              # every tile is down: the game is over
+        if self.cfg.score_track:
+            self._feed_track(frame, t)
         changed = self.dirty or before != (self.status, len(self.timeline))
         self.dirty = False
         return changed
@@ -385,7 +396,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def joined_after(self) -> int:
         """Moves played before the camera came to the table (0: watched from the start tile).
         Those turns were not watched: a meeple placed and taken back in one of them, and the
-        points it scored, cannot be known, so the scores are points since then, not totals."""
+        points it scored, cannot be seen, so the scores are points since then, not totals -
+        unless the players' own score track was read (score_base, cfg.score_track)."""
         board = self.game.board if self.game is not None else {}
         return sum(1 for c in self.pre_join if c in board)
 
@@ -407,7 +419,11 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
             notes.append(f"The board reaches the {sides} edge of the play area: tiles there cannot be read. "
                          "Shift the board or widen the play area.")
         n = self.joined_after
-        if n:
+        if n and self.score_base is not None:
+            was = ", ".join(f"{self.game.name(p)} {v}" for p, v in self.score_base.items())
+            notes.append(f"The camera joined after {n} move{'s' if n > 1 else ''}: the scores start from the players' own "
+                         f"score track as it stood then ({was}).")
+        elif n:
             for e in st["events"]:                        # no totals, so the end of the game names no winner
                 if e.get("kind") == "final":
                     ranked = sorted(((st.get("final") or {}).get("scores") or {}).items(), key=lambda kv: -kv[1])
@@ -439,7 +455,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 mp["lying"] = foot["lying"]
         st["moves"] = self.moves()
         st.setdefault("meta", {})["verify"] = self.verifies[-1] if self.verifies else None
-        st["meta"]["joined_after"] = n                  # > 0: the scores are points since move n + 1, not totals
+        # joined_after > 0 with no score_base: the scores are points since move n + 1, not totals
+        st["meta"]["joined_after"], st["meta"]["score_base"] = n, self.score_base
         return st
 
     def moves(self) -> list:
@@ -565,7 +582,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 "claims_unseen": [list(c) for c in self.claims_unseen],
                 "place_ev": {key(c): v for c, v in self.place_ev.items()},
                 "filled": [list(c) for c in self.filled], "verifies": self.verifies,
-                "pre_join": [list(c) for c in sorted(self.pre_join)],
+                "pre_join": [list(c) for c in sorted(self.pre_join)], "score_base": self.score_base,
                 "gain": [float(a) for a in self.clf.gain], "bias": [float(a) for a in self.clf.bias]}
         if self.clock_at:
             data["clock_at"] = {key(c): v for c, v in self.clock_at.items()}
@@ -603,6 +620,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         tr.place_ev = {cell(k): [tuple(e) for e in v] for k, v in d["place_ev"].items()}
         tr.filled = {tuple(c) for c in d["filled"]}
         tr.pre_join = {tuple(c) for c in d.get("pre_join", [])}
+        tr.unwatched |= tr.pre_join
+        tr.score_base = d.get("score_base")
         tr.verifies = d["verifies"]
         tr.clock_at = {cell(k): dict(v) for k, v in d.get("clock_at", {}).items()}
         tr.clf.gain, tr.clf.bias = np.array(d["gain"], np.float32), np.array(d["bias"], np.float32)

@@ -12,10 +12,11 @@ SEEN = ((0, -2), ("S", 0))
 def _tracker(pre: dict):
     tr = GameTracker(TrackerConfig(players=["yellow", "blue"], cnn=False))
     tr.game, tr.t = Game(["yellow", "blue"]), 42.5
-    for c, (t_, r_) in pre.items():
+    for c, (t_, r_) in pre.items():                     # as _bootstrap lays what is already on the table
         tr.game.place_tile(c[0], c[1], t_, r_, strict=False)
-        tr._end_turn()
-    tr.pre_join = set(pre)                              # what _bootstrap records
+    tr.pre_join = tr.unwatched = set(pre)
+    if pre:
+        tr._end_turn()                                  # the last of them is closed like any turn
     c, (t_, r_) = SEEN
     tr.t = tr.game.t = 46.25
     tr.game.place_tile(c[0], c[1], t_, r_, strict=False)
@@ -23,8 +24,9 @@ def _tracker(pre: dict):
     return tr
 
 
-def test_moves_laid_before_the_camera_are_flagged():
+def test_moves_laid_before_the_camera_are_flagged_and_get_no_assumed_claim():
     tr = _tracker(PRE)
+    assert tr.game.scores["yellow"] == 0 and not any((x, y) in PRE for x, y, _ in tr.claims)   # L closed a city nobody watched
     flagged = {tuple(m["cell"]): "before_camera" in m["flags"] for m in tr.moves()}
     assert flagged == {(0, -1): True, (0, 1): True, (1, 1): True, (0, -2): False}
 

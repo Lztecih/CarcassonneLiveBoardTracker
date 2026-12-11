@@ -44,8 +44,128 @@ def clock_players(players: list, seats: dict) -> tuple:
     return m, None
 
 
+# ============================================================ the players' score track (optional, --score-track)
+TRACK_EVERY = 1.0     # s between two reads of the track
+TRACK_SETTLE = 3.0    # s a marker must show the same points before they count (a hand moving it passes others)
+TRACK_QUIET = 10.0    # s after the tracker banked points before the track is compared: the marker follows late
+P_TRACK = 0.9         # a claim the track shows was made by the player it paid (as sure as the chess clock)
+
+
+def explain_base(base: dict, candidates: list) -> list | None:
+    """The points each player had on the score track before the camera came (`base`), as claims
+    made and taken back in turns nobody watched.  `candidates` = [(cell, feature id, value,
+    placer)]: every city or road that was complete, with nobody on it, when the camera came and
+    whose last tile is known.  Returns the candidates that were claimed when exactly one choice
+    of them pays every player exactly their base; None when none or several do."""
+    fits = []
+    for mask in range(1 << len(candidates)):
+        chosen = [c for i, c in enumerate(candidates) if mask >> i & 1]
+        paid = {p: 0 for p in base}
+        for _, _, value, who in chosen:
+            if who in paid:
+                paid[who] += value
+        if paid == base:
+            fits.append(chosen)
+    return fits[0] if len(fits) == 1 else None
+
+
 class TurnMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
+
+    # ---- the players' own score track beside the board
+    def _feed_track(self, frame: np.ndarray, t: float) -> None:
+        """Read the players' score track once a second.  track_at[colour] = the points its marker
+        shows; once they have stood TRACK_SETTLE seconds they are what the players booked
+        (timeline `track`).  An unreadable frame (a hand, a marker in the air) changes nothing."""
+        if t - self.track_read_t < TRACK_EVERY:
+            return
+        self.track_read_t = t
+        if self.track_reader is None:
+            from ..scoretrack import ScoreTrack
+            self.track_reader = ScoreTrack(self.cfg.score_track, list(self.cfg.players))
+        for colour, r in self.track_reader.read(frame).items():
+            if r is None:
+                continue
+            points = int(r["square"]) + (50 if r.get("lying") else 0)
+            cur = self.track_at.get(colour)
+            if cur is None or cur["points"] != points:
+                self.track_at[colour] = {"points": points, "since": t, "last": t, "settled": False}
+            else:
+                cur["last"] = t
+                if not cur["settled"] and t - cur["since"] >= TRACK_SETTLE:
+                    cur["settled"] = True
+                    self.timeline.append({"t": t, "ev": "track", "player": colour, "points": points, "since": cur["since"]})
+        self._base_from_track()
+
+    def _base_from_track(self) -> None:
+        """A game joined in progress (game J: three moves in): what was scored before the camera
+        came is what the players' track shows beyond what the tracker has banked itself.  Taken
+        once, at the first quiet moment: both markers settled and seen just now, no claim still
+        to be decided, no points waiting on the open turn, nothing banked in the last TRACK_QUIET
+        seconds (a marker is moved a few seconds after the points fall).  A track showing less
+        than the tracker has banked is not believed yet.
+
+        Where the board explains those points (explain_base) they become claims in the turns
+        nobody watched, so the move list has them; otherwise they are carried into the scores."""
+        g = self.game
+        if g is None:
+            return
+        if dict(g.scores) != self._banked:
+            if self._banked is not None:
+                self.banked_t = self.t
+            self._banked = dict(g.scores)
+        if self.score_base is not None or not self.joined_after or g.final is not None or self.relocating:
+            return
+        shown = {c: v["points"] for c, v in self.track_at.items() if v["settled"] and self.t - v["last"] <= 2 * TRACK_EVERY}
+        if set(shown) != set(g.players) or self.deferred or any(self._pending_points().values()) \
+                or self.t - self.banked_t < TRACK_QUIET:
+            return
+        base = {p: shown[p] - g.scores[p] for p in g.players}
+        if min(base.values()) < 0:
+            return
+        claims = (explain_base(base, self._claimable_before_camera()) or []) if any(base.values()) else []
+        if claims:
+            log = [dict(e) for e in g.log]
+            for c, fid, _, who in claims:
+                k = next(i for i, e in enumerate(log) if e["op"] == "tile" and (e["x"], e["y"]) == c)
+                j = next((i for i in range(k + 1, len(log)) if log[i]["op"] in ("end_turn", "tile", "hidden")), len(log))
+                log.insert(j, {"op": "meeple", "x": c[0], "y": c[1], "player": who, "feature": fid, "uv": None,
+                               "t": log[k].get("t", self.t)})
+                self.claims.add((c[0], c[1], fid))
+                self.place_ev.setdefault(c, []).append((who, P_TRACK))     # the track paid them: they laid it
+            self._replay(log)
+            self._pending_cache = None
+            g = self.game
+        carried = {p: shown[p] - g.scores[p] for p in g.players}
+        if any(carried.values()):
+            g.carry_scores(carried)
+        self._banked = dict(g.scores)
+        self.score_base = base
+        self.timeline.append({"t": self.t, "ev": "score_base", "track": shown, "base": base, "carried": carried,
+                              "claims": [{"x": c[0], "y": c[1], "feature": fid, "player": who, "points": value}
+                                         for c, fid, value, who in claims]})
+        self.dirty = True
+
+    def _claimable_before_camera(self) -> list:
+        """[(cell, feature id, value, placer)]: the cities and roads that were complete with nobody
+        on them when the camera came, and whose last tile is known - all but one of their tiles
+        the start tile.  (With two tiles laid unwatched the order between them is not known.)"""
+        g, out, seen = self.game, [], set()
+        for c in sorted(self.pre_join):
+            tile = g.board.get(c)
+            if tile is None:
+                continue
+            for f in TILES[tile["type"]]["features"]:
+                if f["type"] not in ("city", "road"):
+                    continue
+                root = g.group_of(c[0], c[1], f["id"])
+                if root is None or root in seen or g.open_cells(root) or g.group_meeples(root):
+                    continue
+                seen.add(root)
+                cells = {tuple(x) for x in g.group_cells(root)}
+                if cells - {(0, 0)} == {c} and (c[0], c[1], f["id"]) not in self.claims:
+                    out.append((c, f["id"], int(g.group_value(root)), tile["player"]))
+        return out
 
     def _feed_clock(self, frame: np.ndarray, t: float) -> None:
         if self.clock_reader is None and self.clock_map is None:

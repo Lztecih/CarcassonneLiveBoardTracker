@@ -682,7 +682,8 @@ class BoardMixin:
                 self.game.place_tile(g[0], g[1], t_, r_, conf=0.9, strict=False)
                 self._remember(g, lab)
                 self.timeline.append({"t": self.t, "ev": "tile", "x": g[0], "y": g[1], "type": t_, "rot": r_, "bootstrap": True})
-        self.pre_join = set(self.game.board) - {(0, 0)}    # joined a game in progress: these turns were not watched
+        self.pre_join = set(self.game.board) - {(0, 0)}    # joined a game in progress: these turns were not watched,
+        self.unwatched = set(self.pre_join)                # so no instant claim is assumed for them
         if self.pre_join:
             self.timeline.append({"t": self.t, "ev": "joined", "tiles": len(self.pre_join)})
         self.last_place_t = self.t
