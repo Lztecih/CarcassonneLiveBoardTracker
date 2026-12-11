@@ -295,6 +295,10 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.track_at: dict = {}                         # colour -> {points, since, last, settled}: what the score track shows
         self.score_base: dict | None = None              # late join: points per player the track showed from before the camera came
         self._banked, self.banked_t = None, -1e9         # the engine's scores as last seen, and when they last changed
+        self.track_ok_t = 0.0                            # when the track last agreed with the scores: claims made before are booked
+        self.track_off: dict = {}                        # player -> points the track is ahead of the scores, accepted unexplained
+        self.track_doubt: dict | None = None             # the difference standing now: {what, claim, gap, since}
+        self.track_denied: dict = {}                     # cell -> {feature, player, points}: assumed claims the track took back
         self.timeline: list[dict] = []                   # what was detected and when (for evaluation)
         self.clock_reader = None                         # vision.clock.ClockReader, made on the first frame if cfg.clock
         self.clock_map: dict | None = None               # display -> player (None: clock off / not set up yet)
@@ -475,7 +479,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         n, t0 (tile came to rest), t1 (turn closed, None while open), player, cell, type,
         rot, meeple (None or {colour, feature_type, feature_id, seen}; seen False = inferred
         instant claim), returned (meeples back through this move), points ({player: points}
-        through this move), flags (moved / read_late / placer_inferred / before_camera / open).
+        through this move), flags (moved / read_late / placer_inferred / before_camera /
+        claim_not_booked / open).
         """
         g = self.game
         if g is None:
@@ -501,6 +506,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                     flags.append("placer_inferred")
                 if c in self.pre_join:
                     flags.append("before_camera")         # already down when the camera came: turn not watched
+                if c in self.track_denied:
+                    flags.append("claim_not_booked")      # a claim was assumed; the players' score track never showed it
                 t0 = float(e.get("t", 0.0))
                 if any(t0 - 60.0 <= r["t"] <= t0 + 0.01 for r in tried):
                     flags.append("moved")
@@ -592,6 +599,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 "place_ev": {key(c): v for c, v in self.place_ev.items()},
                 "filled": [list(c) for c in self.filled], "verifies": self.verifies,
                 "pre_join": [list(c) for c in sorted(self.pre_join)], "score_base": self.score_base,
+                "track": {"ok_t": self.track_ok_t, "off": self.track_off,
+                          "denied": [[list(c), v] for c, v in self.track_denied.items()]},
                 "gain": [float(a) for a in self.clf.gain], "bias": [float(a) for a in self.clf.bias]}
         if self.clock_at:
             data["clock_at"] = {key(c): v for c, v in self.clock_at.items()}
@@ -631,6 +640,9 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         tr.pre_join = {tuple(c) for c in d.get("pre_join", [])}
         tr.unwatched |= tr.pre_join
         tr.score_base = d.get("score_base")
+        track = d.get("track", {})
+        tr.track_ok_t, tr.track_off = track.get("ok_t", 0.0), dict(track.get("off", {}))
+        tr.track_denied = {tuple(c): v for c, v in track.get("denied", [])}
         tr.verifies = d["verifies"]
         tr.clock_at = {cell(k): dict(v) for k, v in d.get("clock_at", {}).items()}
         tr.clf.gain, tr.clf.bias = np.array(d["gain"], np.float32), np.array(d["bias"], np.float32)

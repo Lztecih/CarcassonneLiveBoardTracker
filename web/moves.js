@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const inkOn = (hex) => (luminance(hex) > 0.36 ? "#101317" : "#ffffff");
 
 const FLAG_TAG = { hidden: "tile not readable yet", read_late: "read late", moved: "moved", scored_by_unseen_meeple: "scored by unseen meeple",
-  before_camera: "before the camera" };
+  before_camera: "before the camera", claim_not_booked: "claim not booked" };
 const FLAG_TIP = {
   placer_inferred: "player inferred from the turn order",
   moved: "first laid somewhere else, then moved",
@@ -17,6 +17,7 @@ const FLAG_TIP = {
   hidden: "laid where the camera cannot read it yet",
   open: "turn not closed yet",
   before_camera: "already on the table when the camera came: the turn was not watched, so a meeple placed and taken back in it is unknown",
+  claim_not_booked: "a claim was assumed for this move, but the players never booked its points on their score track: taken back",
 };
 
 export function fmtTime(t) {

@@ -49,6 +49,9 @@ TRACK_EVERY = 1.0     # s between two reads of the track
 TRACK_SETTLE = 3.0    # s a marker must show the same points before they count (a hand moving it passes others)
 TRACK_QUIET = 10.0    # s after the tracker banked points before the track is compared: the marker follows late
 P_TRACK = 0.9         # a claim the track shows was made by the player it paid (as sure as the chess clock)
+TRACK_PATIENCE = 90.0  # s after an assumed claim was made before the track may take it back: a marker follows its
+                       # points within 10 s as a rule and was 63 s late at most in nine games
+TRACK_ABSORB = 180.0   # s a difference that nothing explains must stand before the comparison goes on from it
 
 
 def explain_base(base: dict, candidates: list) -> list | None:
@@ -95,7 +98,26 @@ class TurnMixin:
                 if not cur["settled"] and t - cur["since"] >= TRACK_SETTLE:
                     cur["settled"] = True
                     self.timeline.append({"t": t, "ev": "track", "player": colour, "points": points, "since": cur["since"]})
-        self._base_from_track()
+        g = self.game
+        if g is None:
+            return
+        if dict(g.scores) != self._banked:
+            if self._banked is not None:
+                self.banked_t = self.t
+            self._banked = dict(g.scores)
+        if g.final is None and not self.relocating:
+            self._base_from_track()
+            self._claims_against_track()
+
+    def _track_quiet(self) -> dict | None:
+        """The points both markers show, at a quiet moment: both settled and seen just now, no claim
+        still to be decided, no points waiting on the open turn, nothing banked in the last
+        TRACK_QUIET seconds (a marker is moved a few seconds after the points fall).  None otherwise."""
+        shown = {c: v["points"] for c, v in self.track_at.items() if v["settled"] and self.t - v["last"] <= 2 * TRACK_EVERY}
+        if set(shown) != set(self.game.players) or self.deferred or any(self._pending_points().values()) \
+                or self.t - self.banked_t < TRACK_QUIET:
+            return None
+        return shown
 
     def _base_from_track(self) -> None:
         """A game joined in progress (game J: three moves in): what was scored before the camera
@@ -108,17 +130,10 @@ class TurnMixin:
         Where the board explains those points (explain_base) they become claims in the turns
         nobody watched, so the move list has them; otherwise they are carried into the scores."""
         g = self.game
-        if g is None:
+        if self.score_base is not None or not self.joined_after:
             return
-        if dict(g.scores) != self._banked:
-            if self._banked is not None:
-                self.banked_t = self.t
-            self._banked = dict(g.scores)
-        if self.score_base is not None or not self.joined_after or g.final is not None or self.relocating:
-            return
-        shown = {c: v["points"] for c, v in self.track_at.items() if v["settled"] and self.t - v["last"] <= 2 * TRACK_EVERY}
-        if set(shown) != set(g.players) or self.deferred or any(self._pending_points().values()) \
-                or self.t - self.banked_t < TRACK_QUIET:
+        shown = self._track_quiet()
+        if shown is None:
             return
         base = {p: shown[p] - g.scores[p] for p in g.players}
         if min(base.values()) < 0:
@@ -140,11 +155,125 @@ class TurnMixin:
         if any(carried.values()):
             g.carry_scores(carried)
         self._banked = dict(g.scores)
-        self.score_base = base
+        self.score_base, self.track_ok_t = base, self.t
         self.timeline.append({"t": self.t, "ev": "score_base", "track": shown, "base": base, "carried": carried,
                               "claims": [{"x": c[0], "y": c[1], "feature": fid, "player": who, "points": value}
                                          for c, fid, value, who in claims]})
         self.dirty = True
+
+    def _claims_against_track(self) -> None:
+        """The assumed claims against the players' own score track, while the game runs.  At every
+        quiet moment the track is compared with the banked scores: modulo one lap of the track (a
+        lying marker's +50 is not trusted) and beyond any difference accepted earlier (track_off).
+
+        - They agree: every claim made so far is booked.
+        - One player lacks exactly the points of the one assumed claim made since they last
+          agreed, and still does TRACK_PATIENCE seconds after that claim was made: it was not
+          made.  It is taken back, and its turn gets no claim again (track_denied).  (B 1809 s: a
+          4-point city assumed for the tile at (1,9), credited to blue and later to yellow;
+          neither marker ever moved for it.)
+        - One player has exactly the points of a claim taken back this way too many on the track,
+          for TRACK_PATIENCE seconds: the marker was moved late after all, the claim is restored.
+        - Any other difference that stands TRACK_ABSORB seconds is accepted (timeline
+          `track_differs`), so that one unexplained point does not blind the check for the rest
+          of the game."""
+        g = self.game
+        if self.joined_after and self.score_base is None:
+            return                                         # the starting score is not taken yet
+        shown = self._track_quiet()
+        if shown is None:
+            return
+        lap = lambda v: (v + 25) % 50 - 25
+        if not any(lap(shown[p] - g.scores[p]) for p in g.players):
+            self.track_ok_t, self.track_doubt, self.track_off = self.t, None, {}   # (a difference accepted earlier is gone)
+            return
+        gap = {p: lap(shown[p] - g.scores[p] - self.track_off.get(p, 0)) for p in g.players}
+        if not any(gap.values()):
+            self.track_ok_t, self.track_doubt = self.t, None
+            return
+        what, claim, log = self._explain_gap(gap)
+        d = self.track_doubt
+        if d is None or (d["what"], d["claim"]) != (what, claim) or (what == "differs" and d["gap"] != gap):
+            self.track_doubt = d = {"what": what, "claim": claim, "gap": gap, "since": self.t}
+        waited = self.t - d["since"]
+        if what == "differs":
+            if waited >= TRACK_ABSORB:
+                for p, v in gap.items():
+                    self.track_off[p] = self.track_off.get(p, 0) + v
+                self.timeline.append({"t": self.t, "ev": "track_differs", "gap": gap, "since": d["since"]})
+                self.track_ok_t, self.track_doubt = self.t, None
+            return
+        who = next(p for p, v in gap.items() if v)
+        cell = (claim[0], claim[1])
+        if what == "withdraw":
+            made = self._claim_made_at(cell)
+            if self.t - made < TRACK_PATIENCE or waited < TRACK_QUIET:
+                return
+            self.claims.discard(claim)
+            self.claims_unseen.discard(claim)
+            self.track_denied[cell] = {"feature": claim[2], "player": who, "points": -gap[who]}
+            self.timeline.append({"t": self.t, "ev": "claim_withdrawn", "x": cell[0], "y": cell[1], "player": who,
+                                  "feature": claim[2], "points": -gap[who], "why": "not booked on the score track",
+                                  "after": round(self.t - made, 1)})
+        else:
+            if waited < TRACK_PATIENCE:
+                return
+            del self.track_denied[cell]
+            self.claims.add(claim)
+            self.timeline.append({"t": self.t, "ev": "claim", "x": cell[0], "y": cell[1], "player": who, "feature": claim[2],
+                                  "points": gap[who], "inferred": True, "why": "booked late on the score track"})
+        self._replay(log)
+        self._pending_cache = None
+        self._banked = dict(self.game.scores)              # the scores now equal the track: no wait for a marker
+        self.track_ok_t, self.track_doubt = self.t, None
+        self.dirty = True
+
+    def _explain_gap(self, gap: dict) -> tuple:
+        """What explains the track differing from the scores by `gap` (per player, track minus
+        scores): ("withdraw", claim, log without it), ("restore", claim, log with it) or
+        ("differs", None, None).  A claim is (x, y, feature).  Only a difference for one player, and
+        only one claim that accounts for it exactly, is an explanation."""
+        g = self.game
+        off = [p for p, v in gap.items() if v]
+        if len(off) == 1:
+            who, v = off[0], gap[off[0]]
+            fits = []
+            if v < 0:                                      # points banked that the players did not book
+                for claim in self.claims:
+                    if self._claim_made_at((claim[0], claim[1])) < self.track_ok_t:
+                        continue                           # the track agreed after it was made: it is booked
+                    log = [dict(e) for e in g.log if not (e["op"] == "meeple" and e.get("uv") is None
+                                                          and (e.get("x"), e.get("y"), e.get("feature")) == claim)]
+                    if self._score_change(log) == {who: v}:
+                        fits.append(("withdraw", claim, log))
+            else:                                          # points booked that a claim taken back would explain
+                for cell, den in self.track_denied.items():
+                    log = [dict(e) for e in g.log]
+                    k = next((i for i, e in enumerate(log) if e["op"] == "tile" and (e["x"], e["y"]) == cell), None)
+                    if k is None or cell not in g.board or g.board[cell]["player"] is None:
+                        continue
+                    j = next((i for i in range(k + 1, len(log)) if log[i]["op"] in ("end_turn", "tile", "hidden")), len(log))
+                    log.insert(j, {"op": "meeple", "x": cell[0], "y": cell[1], "player": g.board[cell]["player"],
+                                   "feature": den["feature"], "uv": None, "t": log[k].get("t", self.t)})
+                    if self._score_change(log) == {who: v}:
+                        fits.append(("restore", (cell[0], cell[1], den["feature"]), log))
+            if len(fits) == 1:
+                return fits[0]
+        return "differs", None, None
+
+    def _score_change(self, log: list) -> dict:
+        """{player: points} that replaying `log` changes in the banked scores (nothing for no change)."""
+        g = self.game
+        try:
+            probe = Game.from_log(g.players, log, names=g.names, seats=g.seats, start_rot=g.start_rot)
+        except Exception:
+            return {}
+        return {p: int(probe.scores[p] - g.scores[p]) for p in g.players if probe.scores[p] != g.scores[p]}
+
+    def _claim_made_at(self, cell: tuple) -> float:
+        """When the assumed claim of the tile at `cell` was (last) made; long ago if nothing says."""
+        return max((ev["t"] for ev in self.timeline if ev["ev"] == "claim" and ev.get("inferred")
+                    and (ev["x"], ev["y"]) == cell), default=-1e9)
 
     def _claimable_before_camera(self) -> list:
         """[(cell, feature id, value, placer)]: the cities and roads that were complete with nobody
@@ -321,7 +450,7 @@ class TurnMixin:
         pending = {d["cell"] for d in self.deferred}
         added, taken = [], []
         for c, _, _ in turns[first:]:
-            if c in self.unwatched or c in pending:
+            if c in self.unwatched or c in pending or c in self.track_denied:
                 continue
             k = next(k for k, e in enumerate(log) if e["op"] == "tile" and (e["x"], e["y"]) == c)
             j = next(i for i in range(k + 1, len(log)) if log[i]["op"] in ("end_turn", "tile", "hidden"))

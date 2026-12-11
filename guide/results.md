@@ -6,31 +6,45 @@
 
 Every game run once with the options of the README's command: `--clock placer
 --det gate,locate,snap --read-past-roi 1 --read-partial 0.4 --meeple-fixes --feature-fixes
---meeple-det-box --refuse-orange-figures --claim-fixes`. Each row is a game. The columns are
-the tiles read right at the end of the game, the whole moves right (G, H, I and J have a
-turn-by-turn key), the final score as read beside the true one (yellow first), and the
-meeples right against a hand-made list of the meeples on the board at one moment.
+--meeple-det-box --refuse-orange-figures --claim-fixes`, plus `--score-track` with each
+game's box (`scripts/run_dev_games.sh`). Each row is a game. The columns are:
 
-| game | tiles | whole moves | final score, read (true) | meeples at one moment |
-|---|---|---|---|---|
-| G | 72 / 72 | 69 / 71 | 75–104 (75–104) | – |
-| H | 72 / 72 | 71 / 71 | 123–79 (123–79) | – |
-| I | 72 / 72 | 71 / 71 | 107–96 (107–96) | – |
-| J | 72 / 72 | 71 / 71 | 99–85 (99–85) | 13 of 13 at 1490 s |
-| A | 70 / 70 | no key | 98–101 (98–98) | – |
-| B | 72 / 72 | no key | 103–83 (99–83) | 13 of 13 at 1920 s |
-| C | 72 / 72 | no key | 78–96 (73–105) | 12 of 14 at 1452 s |
-| D | 72 / 72 | no key | 117–79 (111–84 in the broadcast's box) | 11 of 14 at 1633 s |
-| E | 71 / 71 | no key | 91–101 (91–116) | 12 of 13 at 1848 s |
+- the tiles read right at the end of the game;
+- the whole moves right (G, H, I and J have a turn-by-turn key);
+- the final score as read, yellow first;
+- the reference for it: the key replayed under the rules for G to J, the broadcast's
+  score box for A to E;
+- where the players' own markers stand on their score track after the final count, as
+  read by the program (the track is read modulo 50, the lap is taken from the other
+  columns);
+- the meeples right against a hand-made list of the meeples on the board at one moment.
+
+| game | tiles | whole moves | final score read | reference | players' track at the end | meeples at one moment |
+|---|---|---|---|---|---|---|
+| G | 72 / 72 | 69 / 71 | 75–104 | 75–104 | 75–104 | – |
+| H | 72 / 72 | 71 / 71 | 123–79 | 123–79 | card lost | – |
+| I | 72 / 72 | 71 / 71 | 107–96 | 107–96 | 107–96 | – |
+| J | 72 / 72 | 71 / 71 | 99–85 | 99–85 | 99–85 | 13 of 13 at 1490 s |
+| A | 70 / 70 | no key | 98–101 | 98–98 | 98–101 | – |
+| B | 72 / 72 | no key | 99–83 | 99–83 | card not readable | 13 of 13 at 1920 s |
+| C | 72 / 72 | no key | 78–96 | 73–105 | 78–105 | 12 of 14 at 1452 s |
+| D | 72 / 72 | no key | 117–79 | 111–84 | 117–84 | 11 of 14 at 1633 s |
+| E | 71 / 71 | no key | 91–101 | 91–116 | final count not on the track | 12 of 13 at 1848 s |
 
 G, H, I and J together: 282 of 284 whole moves. All four were used to build the system.
 I and J were each run once as a clean test first: I 69 of 71, J 68 of 71 (below).
 
-J's row is a run of the final code with `--score-track 410,380,685,775`. The other eight
-rows are runs of the same code without the late-join and score-track changes, which
-nothing reaches in a game watched from its start tile. G was run again on the final code
-as a check: the same, event for event.
-
+- **The broadcast's box against the players' own track (A, C, D).** The reference for A
+  to E is the score box the broadcast typed in. On three games the players' own markers
+  end somewhere else, and each time where the tracker has that player:
+  - **A, blue 101** (box 98). The difference is in the final count: blue's marker goes
+    50, 70, 78, 83, 101. By the players' count the tracker's 98–101 is exact.
+  - **C, yellow 78** (box 73). The 5 points are a claim the players booked at 1408 s.
+  - **D, yellow 117** (box 111). The 6 points are a city the players booked at 1594 s.
+  - Blue stays 9 short on C and 5 short on D, by the box and by the track alike.
+  - These are the program's readings: no picture of those cards was looked at. Where a
+    turn-by-turn key can judge the reader (G to J) it is right in 94 to 100 % of quiet
+    seconds, and its misses there are markers moved late ([usage.md](usage.md)).
 - **G.** Both misses are one knight on a part of a tile the camera never shows.
 - **I** was the test game until this round, at 69 of 71. Its two misses were then opened
   and traced, which makes it a building game from here on.
@@ -81,19 +95,22 @@ as a check: the same, event for event.
     tracker: the decoder stopped with an error when several tiles are first seen in one
     frame, the comparison could not print a key entry with no time, and the decoder
     counted four tiles parked beside the board as moves (75 moves for a box of 71).
-- **A.** Blue has 3 points too many, which was not traced. The key is the board two tiles
-  before the end, so 70 tiles are checked.
+- **A.** Blue has 3 points more than the broadcast's box and exactly what the players'
+  own track shows (above). The key is the board two tiles before the end, so 70 tiles
+  are checked.
 - **B.** The play area used to take in the broadcast's bottom band, where a name banner
   hides part of a tile. Drawn short of it (`--roi 680,60,1360,1020`), the tile is read at
   its turn with the knight on it, and a city that was scored as a tie goes to one player:
-  103–95 became 103–83. The 4 points still too many are an instant claim of a 4-point city
-  that the tracker assumed and that was not made.
+  103–95 became 103–83. The last 4 points too many were an instant claim of a 4-point
+  city that the tracker assumed and that was not made. The players' score track never
+  showed those points, so the claim is taken back (`--score-track`): 99–83.
 - **C and E.** On each, one blue farmer lying next to a road (C) or a city (E) is booked
   on it: blue has 9 too few on C and 15 too few on E. Before the detector's boxes were
   kept in the camera picture both were right, by a box that had gone stale
   ([usage.md](usage.md)).
-- **D.** One player has 6 points too many, booked at 1592 s; the broadcast's score box may
-  have stopped following by then, which was not verified. The other has 5 too few: a blue
+- **D.** Yellow has 6 points more than the broadcast's box, booked at 1592 s. The players
+  booked them on their own track two seconds later, so it is the box that stopped
+  following. Blue has 5 too few: a blue
   farmer lying in a field was read as standing and booked on the road beside it. The three
   meeples wrong at 1633 s are that farmer, a thief placed one second after the list's
   moment, and a blue knight booked one tile away from where the list (unsure there) has it.

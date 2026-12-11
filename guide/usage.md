@@ -37,8 +37,9 @@ In `video` and `camera` modes the server also takes the tracker options of
   judged again when a tile is re-labelled after its turn (off by default; see "Claims made
   and taken back on the spot").
 - `--score-track` a rough box round the players' own score track (`x0,y0,x1,y1`). A game
-  joined in progress then starts from the points the track shows (off by default; see
-  "The players' score track").
+  joined in progress then starts from the points the track shows, and a claim that was
+  assumed but never booked there is taken back (off by default; see "The players' score
+  track").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -136,7 +137,7 @@ frame with a hand over the card, or a marker between two squares, gives no readi
 rather than a guess. One read takes about 5 ms and is made once a second
 (`vision/scoretrack.py`).
 
-**What it is used for: the starting score of a game joined in progress.** At the first
+**First use: the starting score of a game joined in progress.** At the first
 quiet moment after the join (both markers unchanged for 3 s, no claim still to be decided,
 nothing banked in the last 10 s, because a marker is moved a few seconds after the
 points fall) the points on the track minus the points the tracker has banked itself are
@@ -151,20 +152,82 @@ what was scored before the camera came (`meta.score_base`, timeline `score_base`
 - Otherwise the points are carried into the scores without a move to hang them on.
 - A track that shows less than the tracker has banked is not believed yet.
 
-Share of quiet seconds (reading unchanged for 5 s, no turn closed in the 20 s before) in
-which the reading equals the points banked by the turn-by-turn key, per marker:
+**Second use: checking the assumed claims while the game runs.** A claim made and taken
+back on the spot is assumed, never seen ("Claims made and taken back on the spot"). The
+track says whether the players booked it. At every quiet moment both markers are compared
+with the scores the tracker has banked, modulo 50: a marker lying flat means 50 more, and
+that pose is not read reliably.
 
-| game | blue | yellow | card found |
+- They agree: every claim made so far is booked.
+- One player lacks exactly the points of the one assumed claim made since they last
+  agreed, and still does 90 s after that claim was made: the claim is taken back (timeline
+  `claim_withdrawn`, "not booked on the score track"). Its move is tagged "claim not
+  booked" on the screen (flag `claim_not_booked`) and gets no claim again.
+- If that marker moves after all, the claim is restored after the same wait.
+- Any other difference that stands 180 s is accepted, and the comparison goes on from it
+  (timeline `track_differs`).
+
+Why 90 s: how long a marker takes to show new points, measured on the games with a
+turn-by-turn key (from the turn to the new value standing 3 s; H's blue marker is left
+out, its card is lost for minutes). Each row is a game and a marker.
+
+| game, marker | score changes shown | median | latest |
 |---|---|---|---|
-| G | 598 of 599 | 586 of 586 | box `360,375,650,770` |
-| H | 326 of 326 | 586 of 586 | box `410,380,685,775`, lost from 1384 s on |
-| I | 634 of 674 | 594 of 598 | box `360,375,650,770` |
-| J | 488 of 488 | 485 of 495 | box `410,380,685,775` |
+| G blue / yellow | 9 / 6 | 8 s / 6 s | 9 s / 10 s |
+| H yellow | 9 | 8 s | 12 s |
+| I blue / yellow | 8 / 12 | 8.5 s / 7 s | 63 s / 28 s |
+| J blue / yellow | 5 / 11 | 7 s / 7 s | 10 s / 44 s |
+
+All nine games were replayed with the option:
+
+- **B: one claim taken back, rightly.** At 1809 s a 4-point city was assumed claimed for
+  the tile at (1,9), credited to blue and, when the order of play was re-decided 70 s
+  later, to yellow. Neither marker moved for it. It was taken back at 1899 s, and the
+  final score went from 103–83 to 99–83, the broadcast's own figure.
+- **The other eight games: nothing done.** Their runs are the same event for event, apart
+  from the readings of the track and the two accepted differences below.
+- The 90 s were chosen knowing B's case, where the claim stood unbooked for 118 s until
+  play ended, so B is not an independent test. Restoring a claim never happened on
+  footage; it is covered by unit tests only.
+- **E: one difference accepted, nothing changed.** From 1666 s to the end yellow's
+  marker stands on 41 where the tracker and the broadcast's box both have 42 banked.
+  No claim is worth 1 point, so after 180 s the comparison goes on from there.
+- **I: one difference accepted and dropped again, nothing changed.** From 1685 s yellow's
+  marker stood 4 points ahead of the tracker, whose assumed claims came late (53 against
+  57, then 57 against 61, then 60 against 64). The difference was accepted at 1865 s and
+  dropped when the two agreed again (72 each by 1893 s).
+- The track was ahead of the tracker for 30 s or more 10 times in the nine games. In the
+  7 cases a turn-by-turn key can judge, the track was right and the tracker late: a
+  claim it holds back until the tile has proved it is not parked arrives 30 to 80 s
+  after the players booked it. This is not used yet; it would only make the live score
+  quicker.
+
+The card on each game, and the share of seconds with a reading (blue / yellow):
+
+| game | box | read |
+|---|---|---|
+| A | `360,220,680,640` | 91 % / 91 % |
+| B | `360,220,700,770` (the card is moved 40 px at 740 s) | 91 % / 90 % |
+| C, D, E | `360,375,650,770` | 91–94 % / 91–95 % |
+| G, I | `360,375,650,770` | 92 %, 97 % / 97 %, 94 % |
+| H | `410,380,685,775` | 44 % / 70 %: blue lost 878–1225 s, the card from 1382 s on |
+| J | `410,380,685,775` | 82 % / 92 % |
+
+Share of quiet seconds (reading unchanged for 5 s, no turn closed in the 20 s before) in
+which the reading equals the points banked by the turn-by-turn key, per marker (A to E
+have no such key):
+
+| game | blue | yellow |
+|---|---|---|
+| G | 598 of 599 | 586 of 586 |
+| H | 326 of 326 | 586 of 586 |
+| I | 634 of 674 | 594 of 598 |
+| J | 488 of 488 | 485 of 495 |
 
 - The 40 seconds on I and the 10 on J are the players: a marker moved 61 s and about
   35 s after its turn.
-- The square positions were calibrated on J. G, H and I were only measured, with numbers
-  alone, and never looked at.
+- The square positions were calibrated on J. The other eight games were only measured,
+  with numbers alone: no picture of their cards was looked at.
 - **It corrected J's key.** Blue's readings were 2 above the key from move 30 on. Checked
   by eye on enlarged pictures of the card, the track is right: blue went from 8 to 14 at
   move 30, and the game ends at yellow 99, blue 85. Replayed under the rules, the key
@@ -182,12 +245,14 @@ Limits:
 - Neither touched J's starting score, which is taken once, 33 s after the join, with both
   markers below 50. But it is taken from one settled reading: a marker standing between
   two squares at that moment could put it one point off.
-- On H the card is lost from 1384 s on: its colour blob merges with something beside it.
-  This was seen in numbers only; no picture of the card on G, H or I was opened.
+- On H the card is lost from 1382 s on: its colour blob merges with something beside it.
+  This was seen in numbers only.
 - The table of square positions is for this printed card. Another print needs its own
   table (the module's header says how).
-- The track is not yet used to check claims during the game, though it could: on J it
-  shows that the claim of move 30 was made.
+- The check can only take back or restore a claim. It cannot tell which feature a seen
+  meeple stands on, and nothing is taken from the track's final count: on B the card is
+  not readable after play, on E the final count is not made on the track, on H the card
+  is lost. Where it is readable the final count is in [results.md](results.md).
 
 ### Tiles beyond the play area (`--read-past-roi`)
 

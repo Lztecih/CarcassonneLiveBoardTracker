@@ -62,7 +62,8 @@ tracker.
    field it claims.
 4. **Close the move** when the turn changes. A chess clock beside the board, if there is
    one, says whose turn it is. The players' own score track, if it is in the picture,
-   gives the starting score of a game the camera joined late.
+   gives the starting score of a game the camera joined late and shows whether a claim
+   nobody could see was really made.
 5. **Decode the game.** `vision.decode_moves` solves the finished game as a whole under the
    rules and fills in what was not seen. Scores come from replaying the move log through a
    rules engine.
@@ -93,7 +94,8 @@ the play area in camera pixels, and `--start` should be a moment before the firs
 ```
 
 Then open http://127.0.0.1:8765. For a live camera, put `--mode camera --camera 0` in place
-of `--mode video --video GAME.mp4 --start 0`.
+of `--mode video --video GAME.mp4 --start 0`. If the players' score track is in the picture,
+add `--score-track x0,y0,x1,y1`, a rough box round it.
 
 The move log alone, without the dashboard:
 
@@ -117,14 +119,15 @@ video and tile art, and the detector and classifier trained first
   and taken back before the camera came cannot be seen. With `--score-track` the game
   starts from the players' own score track (J: move 1's claim and the right total).
   Without it the screen shows points since the join, not totals.
-- The score track is read for that starting score only. It is not yet used to check
-  claims during the game, and a blue marker lying flat on a dark square was read as
-  standing (50 points short) at the end of J.
+- The score track is used for two things: that starting score, and taking back an
+  assumed claim the players never booked (one in nine games, on B, rightly; nothing else
+  changed). Whether a marker lies flat (+50) is not read reliably, so the track is
+  compared modulo 50.
 - A meeple placed and taken back within a second or two is not seen at all. The tracker
   assumes the claim whenever a tile finishes a road or city nobody holds. All 41 such
   claims in the four keys are in the move log (one of them, made before the camera came,
   through the score track). On G it also assumed one that was not made, on the city the
-  hidden knight holds.
+  hidden knight holds; the score track cannot tell, the points are the same.
 - Blue meeples are the weak spot. Whether a blue figure stands or lies often cannot be told
   from above at about 60 px per tile, on a blue cloth, so its feature is decided mostly by
   where it stands. On three other games a blue farmer lying next to a road or a city was
@@ -137,8 +140,11 @@ video and tile art, and the detector and classifier trained first
 - The play area (`--roi`) has to stop short of the broadcast's own bars and banners. A tile
   under one is read from the part that shows, but only when it lies outside the play area.
 - Live scores are less sure than the move log, because one wrong meeple can move a whole
-  field or city. The final score is exact on G, H, I and J. On five more games, which
-  have no turn-by-turn key, it is off by up to 15.
+  field or city. The final score is exact on G, H, I, J and B. On A, C, D and E, which
+  have no turn-by-turn key, it differs from the broadcast's score box by up to 15. By
+  the players' own score track, read by the program after their final count, A is exact
+  too and C and D are off for one player only, by 9 and 5
+  ([guide/results.md](guide/results.md)).
 
 ## More
 
@@ -150,7 +156,7 @@ video and tile art, and the detector and classifier trained first
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (353 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (365 tests).
 
 ## Credits
 
