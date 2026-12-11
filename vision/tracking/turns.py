@@ -85,7 +85,7 @@ class TurnMixin:
         self.track_read_t = t
         if self.track_reader is None:
             from ..scoretrack import ScoreTrack
-            self.track_reader = ScoreTrack(self.cfg.score_track, list(self.cfg.players))
+            self.track_reader = ScoreTrack(self.cfg.score_track, list(self.cfg.players), lab=self.cfg.figure_lab)
         for colour, r in self.track_reader.read(frame).items():
             if r is None:
                 continue

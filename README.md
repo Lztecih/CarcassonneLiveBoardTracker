@@ -45,12 +45,16 @@ tracker.
   the rules give only if the figure of move 62 is a farmer. The tracker had read both
   moves that way. The account is in [guide/results.md](guide/results.md).
 - No game of this broadcast is left that has not been used.
-- **On another table it is much weaker: 36 of 71.** Game K is a national final streamed
+- **On another table it was much weaker: 36 of 71.** Game K is a national final streamed
   by a game club: a white table, the 2014 tile art, a softer picture, no chess clock in
   view. Its key was made by eye without the tracker and the tracker ran on it once. It
-  read 70 of the 72 tiles and none wrongly, but the whole move is right on 36 of 71: it
+  read 70 of the 72 tiles and none wrongly, but the whole move was right on 36 of 71: it
   never saw a yellow meeple (this camera shows them amber) and read half the tiles a
-  minute late, which puts the wrong player on 23 moves. Nothing has been fixed on it yet
+  minute late, which put the wrong player on 23 moves. Four fixes since (the figures'
+  colour given for the footage, shadows on a white table, the tile detector trained on
+  wider synthetic boards, a figure on the seam of its player's newest tile) bring K to 65
+  of 71, on a game they were made on. The broadcast's games keep every move; B and E
+  each lose one meeple at the end (2 and 1 points)
   ([guide/results.md](guide/results.md)).
 
 ## How it works
@@ -120,8 +124,8 @@ video and tile art, and the detector and classifier trained first
 
 - Two players, base game, one fixed overhead camera, a plain cloth. All the test games come
   from one broadcast with a blue cloth. On a second table (black cloth) only tile finding
-  was tried. On a third (white table, game K) the tiles are read but only half the moves
-  come out right.
+  was tried. On a third (white table, game K) the first run got half the moves right; 65 of
+  71 after fixes made on that game.
 - A meeple on a part of a tile the camera never shows cannot be found (the 2 misses on G).
 - A game joined in progress: the tiles already on the table are read, but a meeple placed
   and taken back before the camera came cannot be seen. With `--score-track` the game
@@ -164,7 +168,7 @@ video and tile art, and the detector and classifier trained first
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (365 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (384 tests).
 
 ## Credits
 

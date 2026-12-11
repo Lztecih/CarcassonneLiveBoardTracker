@@ -6,9 +6,9 @@ import cv2
 import numpy as np
 
 from vision.grid import Lattice
-from vision.meeples import Meeple, MeepleDetector
+from vision.meeples import DEFAULT_LAB, Meeple, MeepleDetector, lab_hue
 from vision.tracker import TrackerConfig
-from vision.tracking.meeples import MeepleMixin, orange_disc
+from vision.tracking.meeples import ORANGE_REDDER, MeepleMixin, orange_disc
 
 P = 60
 
@@ -38,18 +38,21 @@ def test_detector_reports_the_blob_hue():
 
 
 def test_orange_disc_rule():
-    assert orange_disc("yellow", [21.0, 21.0, None])
-    assert not orange_disc("yellow", [28.0, 30.0])
-    assert not orange_disc("yellow", [21.0, 30.0, 31.0])    # the median of the looks decides
-    assert not orange_disc("yellow", [None])                # no hue: no evidence against it
-    assert not orange_disc("blue", [10.0])                  # only yellow's colour test takes in the disc
+    y = lab_hue(DEFAULT_LAB["yellow"])                      # 31: a disc is a blob of median hue under 25
+    assert y - ORANGE_REDDER == 25.0
+    assert orange_disc("yellow", [21.0, 21.0, None], y)
+    assert orange_disc("yellow", [24.9], y) and not orange_disc("yellow", [25.0], y)
+    assert not orange_disc("yellow", [28.0, 30.0], y)
+    assert not orange_disc("yellow", [21.0, 30.0, 31.0], y)  # the median of the looks decides
+    assert not orange_disc("yellow", [None], y)             # no hue: no evidence against it
+    assert not orange_disc("blue", [10.0], y)               # only yellow's colour test takes in the disc
 
 
 class _Looks(MeepleMixin):
     """Just enough of a tracker for MeepleMixin._meeples with a detector that returns given figures."""
     def __init__(self, on, figures):
         self.cfg = TrackerConfig(players=["blue", "yellow"], refuse_orange_figures=on)
-        self.det = SimpleNamespace(detect=lambda *a: figures, near=[], table_lab=None)
+        self.det = SimpleNamespace(detect=lambda *a: figures, near=[], table_lab=None, lab=DEFAULT_LAB)
         self.game = SimpleNamespace(board={(1, 1): {}}, meeples=[], last_cell=(1, 1), final=None,
                                     phase="meeple", turn_no=3)
         self.info, self.table_lab, self.final_watch, self.seen_colours = {}, None, None, None

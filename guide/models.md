@@ -86,9 +86,16 @@ straight grid — tiles laid loosely, a part pushed out of line — is still map
 .venv/bin/python -u -m vision.det_dataset --games a c d e g h
 # 2. synthetic boards rendered from random legal games
 .venv/bin/python -u -m vision.det_synth --n 1500
+#    and wider ones: both arts, white / grey / black / wooden tables, shadows, low-bitrate softness
+.venv/bin/python -u -m vision.det_synth --n 3000 --wide --out synth2 --seed 50000
 # 3. train (real | synth | both), then write the model
 .venv/bin/python -u -m vision.det_train --sources both --total-iters 9000 --minutes 30
 .venv/bin/python -u -m vision.det_train --sources both --finish
+#    the live model: that one trained on from its own weights with the wider boards too
+.venv/bin/python -u -m vision.det_train --sources both --synth synth synth2 --tag _v4 \
+    --init models/variants/tile_det_both_v2.pt --lr 5e-4 --total-iters 4000
+.venv/bin/python -u -m vision.det_train --sources both --tag _v4 --finish --keep last   # its last step
+#    (not the step best on game G alone: the last confirms the old games' tiles as the old model does)
 # 4. evaluate against the classical single-frame reader; picks the model on games G and B
 .venv/bin/python -u -m vision.det_eval
 # read one frame
@@ -111,6 +118,12 @@ Game I is the clean number: it was never used for training, model choice or debu
 the first model version was scored on it before the second was trained. The training
 labels are the classical reader's own readings where they agree with the answer keys.
 The detector takes 0.17 s per frame, the classical single-frame read 2.4 s.
+
+The table is the model as first trained. The live one has since been trained on for game K
+(white table, 2014 art), from its own weights, with 3000 wider synthetic boards added (step 3
+above; [usage.md](usage.md), "Another camera and table"). It finds 69 of K's 71 tiles where the
+first found 34, and on G and H it scores as before (`det_eval --quick`: board precision /
+recall G 99.7 / 95.5 %, first 99.7 / 95.8 %; H 99.7 / 95.5 %, the same).
 
 The tracker uses it only when asked (`run_video --det gate,locate,snap`): `gate` places a
 tile only where the detector also sees one, `locate` re-finds a moved board, `snap` cuts

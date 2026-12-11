@@ -26,10 +26,10 @@ game's box (`scripts/run_dev_games.sh`). Each row is a game. The columns are:
 | I | 72 / 72 | 71 / 71 | 107–96 | 107–96 | 107–96 | – |
 | J | 72 / 72 | 71 / 71 | 99–85 | 99–85 | 99–85 | 13 of 13 at 1490 s |
 | A | 70 / 70 | no key | 98–101 | 98–98 | 98–101 | – |
-| B | 72 / 72 | no key | 99–83 | 99–83 | card not readable | 13 of 13 at 1920 s |
+| B | 72 / 72 | no key | 97–83 | 99–83 | card not readable | 12 of 13 at 1920 s |
 | C | 72 / 72 | no key | 78–96 | 73–105 | 78–105 | 12 of 14 at 1452 s |
 | D | 72 / 72 | no key | 117–79 | 111–84 | 117–84 | 11 of 14 at 1633 s |
-| E | 71 / 71 | no key | 91–101 | 91–116 | final count not on the track | 12 of 13 at 1848 s |
+| E | 71 / 71 | no key | 90–101 | 91–116 | final count not on the track | 11 of 13 at 1848 s |
 
 G, H, I and J together: 282 of 284 whole moves. All four were used to build the system.
 I and J were each run once as a clean test first: I 69 of 71, J 68 of 71 (below).
@@ -103,7 +103,8 @@ I and J were each run once as a clean test first: I 69 of 71, J 68 of 71 (below)
   its turn with the knight on it, and a city that was scored as a tie goes to one player:
   103–95 became 103–83. The last 4 points too many were an instant claim of a 4-point
   city that the tracker assumed and that was not made. The players' score track never
-  showed those points, so the claim is taken back (`--score-track`): 99–83.
+  showed those points, so the claim is taken back (`--score-track`): 99–83. (97–83 since the
+  detector was retrained for game K: one knight under the bottom bar is lost at the end.)
 - **C and E.** On each, one blue farmer lying next to a road (C) or a city (E) is booked
   on it: blue has 9 too few on C and 15 too few on E. Before the detector's boxes were
   kept in the camera picture both were right, by a box that had gone stale
@@ -141,7 +142,7 @@ shown only as a small picture-in-picture from a second camera.
   | final score read (true) | 23–97 (81–99) |
   | meeples at 2500 s | 5 of 12 |
 
-- **What went wrong**, as measured on the run afterwards; nothing has been fixed yet:
+- **What went wrong**, as measured on the run afterwards:
   - **No yellow meeple was ever seen** (0 of the 11 that stood on a tile). This camera
     shows the yellow figures amber: four of them measure L 84–153, a* 127–137, b* 166–190, against the
     yellow the tracker expects, L 200, a* 110, b* 194. Blue's figures measure where the
@@ -153,7 +154,15 @@ shown only as a small picture-in-picture from a second camera.
   - **Two of the last seven tiles were never read**; those seven were laid within 46 s.
   - **The score track did nothing here**: blue's marker was read, yellow's never, and the
     check needs both.
-- K is a building game from here on, like I and J after their tests.
+- **After the test K became a building game**, like I and J before it. Four fixes, described
+  in [usage.md](usage.md) ("Another camera and table"): the yellow figures' colour given for the
+  footage (`--figure-colour`), shadows on a pale table counted as table, the tile detector
+  trained on with synthetic boards of both arts on white, grey, black and wooden tables, and a
+  new figure just across the seam of its player's newest tile booked to that tile. The late
+  reads were the detector: it found 34 of K's 71 tiles, and `--det gate` waits for it. With the
+  four: **65 of 71** whole moves, the player right on 69, the tile read a median 3.2 s after the
+  move (was 48.5 s), the final score read 91–94 (true 81–99). These are numbers on a game the
+  fixes were made on; the clean test stays 36 of 71.
 
 What each option does and what it changed, game by game, is in [usage.md](usage.md). The
 rest of this page is the history of how the numbers got here.

@@ -4,6 +4,11 @@
     python -u -m vision.det_train --sources real --finish        # -> models/variants/tile_det_real.pt + curves
     (--sources synth | both: synthetic boards from vision.det_synth, alone or mixed half and half)
     The best of the three variants on game G is copied to models/tile_det.pt (see det_eval).
+    For tables like game K's it was then trained on from its own weights with the --wide boards
+    too (--synth: the synthetic folders; --keep last: its last step, not the one best on G alone):
+    python -u -m vision.det_train --sources both --synth synth synth2 --tag _v4 \
+        --init models/variants/tile_det_both_v2.pt --lr 5e-4 --total-iters 4000
+    python -u -m vision.det_train --sources both --tag _v4 --finish --keep last
 
 Train games A, C, D, E; validation G (model selection only); game H is never read here.
 Each sample: a 256x256 crop of a half-resolution play-area frame, mostly centred near a
@@ -148,7 +153,7 @@ class DetSet(Dataset):
         self.frames, self.n, self.seed, self.augment, self.negatives = frames, n, seed, augment, negatives
         self.epoch = 0
         # real and synthetic frames are drawn half and half when both are present
-        syn = np.array([g == "synth" for g, _ in frames])
+        syn = np.array([g.startswith("synth") for g, _ in frames])
         w = np.ones(len(frames))
         if syn.any() and (~syn).any():
             w[syn] = 0.5 / syn.sum()
@@ -281,24 +286,31 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=24)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--sources", default="real", choices=["real", "synth", "both"])
+    ap.add_argument("--synth", nargs="+", default=["synth"], help="synthetic folders under data/det/")
     ap.add_argument("--finish", action="store_true", help="write models/variants/tile_det_<sources><tag>.pt and its curves")
     ap.add_argument("--tag", default="", help="suffix for the variant name (e.g. _v2)")
     ap.add_argument("--no-negatives", action="store_true", help="v1 behaviour: off-board objects are ignore, not background")
+    ap.add_argument("--init", default=None, help="start from these weights (a model file) instead of from scratch")
+    ap.add_argument("--keep", default="best", choices=["best", "last"],
+                    help="--finish writes the step best on game G (default) or the last step")
     a = ap.parse_args()
     torch.manual_seed(0)
     ck = CKPT_DIR / (a.sources + a.tag)
     ck.mkdir(parents=True, exist_ok=True)
     last, best_p = ck / "last.pt", ck / "best.pt"
     if a.finish:
-        finish(best_p, last, a.sources + a.tag)
+        finish(best_p, last, a.sources + a.tag, a.keep)
         return
     dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    train = load_frames({"real": SPLIT["train"], "synth": ["synth"], "both": SPLIT["train"] + ["synth"]}[a.sources])
+    train = load_frames({"real": SPLIT["train"], "synth": a.synth, "both": SPLIT["train"] + a.synth}[a.sources])
     val = load_frames(SPLIT["val"])[::2]
     net = TileDet(a.width).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.total_iters, pct_start=0.05)
     state = {"it": 0, "epoch": 0, "curve": [], "best_f1": -1.0, "train_s": 0.0}
+    if a.init and not last.exists():
+        net.load_state_dict(torch.load(a.init, map_location="cpu", weights_only=False)["state_dict"])
+        print(f"starting from {a.init}")
     if last.exists():
         blob = torch.load(last, map_location="cpu", weights_only=False)
         net.load_state_dict(blob["state_dict"])
@@ -344,6 +356,10 @@ def main() -> None:
         meta = {"width": a.width, "stride": STRIDE, "input": "half-resolution play area, BGR->RGB [-1,1]",
                 "sources": a.sources, "train_games": SPLIT["train"] if a.sources != "synth" else [],
                 "synthetic": a.sources != "real", "val_games": SPLIT["val"], "explicit_negatives": not a.no_negatives}
+        if a.sources != "real":
+            meta["synth_sets"] = a.synth
+        if a.init:
+            meta["init"] = a.init
         blob = {"state_dict": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "state": state, "meta": meta}
         torch.save(blob, last)
         if v["f1"] > state["best_f1"]:
@@ -353,12 +369,15 @@ def main() -> None:
     print("stopped at iter", state["it"], "of", a.total_iters)
 
 
-def finish(best_p: Path, last: Path, sources: str) -> None:
+def finish(best_p: Path, last: Path, sources: str, keep: str = "best") -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     blob = torch.load(best_p, map_location="cpu", weights_only=False)
-    st = torch.load(last, map_location="cpu", weights_only=False)["state"]
+    lb = torch.load(last, map_location="cpu", weights_only=False)
+    st = lb["state"]
+    if keep == "last":                                     # the last step, not the one best on G alone
+        blob = {"state_dict": lb["state_dict"], "meta": dict(lb["meta"], epoch=st["epoch"], kept="last")}
     blob["meta"].update({"train_minutes": st["train_s"] / 60, "iters": st["it"], "params": n_params(TileDet(blob["meta"]["width"]))})
     vd = ROOT / "models" / "variants"
     vd.mkdir(parents=True, exist_ok=True)

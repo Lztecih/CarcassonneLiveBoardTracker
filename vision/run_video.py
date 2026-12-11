@@ -40,6 +40,18 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
                         cnn=False if getattr(a, "no_cnn", False) else None)
     if source:
         cfg.source = source
+    for item in getattr(a, "figure_colour", None) or []:                   # --figure-colour yellow=143,127,186
+        colour, _, lab = item.partition("=")
+        try:
+            vals = tuple(float(v) for v in lab.split(","))
+        except ValueError:
+            vals = ()
+        if colour not in cfg.players or len(vals) != 3 or not all(0 <= v <= 255 for v in vals):
+            msg = f"--figure-colour: {item!r} is not PLAYER=L,a,b (a colour of --players, three numbers 0-255)"
+            if error:
+                error(msg)
+            raise ValueError(msg)
+        cfg.figure_lab[colour] = vals
     for flag in filter(None, (getattr(a, "det", "") or "").split(",")):    # e.g. --det gate,locate,snap
         setattr(cfg, "det_" + flag, True)
     cfg.clock = uses
@@ -65,7 +77,7 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
             if error:
                 error(msg)
             raise ValueError(msg)
-        cfg.meeple_fixes = cfg.seam_figure_stays = True
+        cfg.meeple_fixes = cfg.seam_figure_stays = cfg.seam_figure_new = True
     if getattr(a, "feature_fixes", False):
         cfg.feature_fixes = True
     if getattr(a, "meeple_det_box", False):
@@ -85,6 +97,10 @@ def make_tracker(a, cfg: TrackerConfig) -> GameTracker:
 def add_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--roi", default=None, help="play area in camera pixels: x0,y0,x1,y1")
     ap.add_argument("--players", default="red,blue", help="meeple colours in turn order")
+    ap.add_argument("--figure-colour", nargs="+", default=None, metavar="PLAYER=L,a,b",
+                    help="the colour of a player's figures on this footage (OpenCV 8-bit Lab), where the built-in "
+                         "colour does not fit the camera or the copy of the game: yellow=143,127,186. "
+                         "`python -m vision.meeples VIDEO --at SECONDS --xy X,Y` prints it for a figure in a frame")
     ap.add_argument("--names", default=None, help="colour=Name,colour=Name")
     ap.add_argument("--seats", default=None, help="colour=north|south|east|west (side of the camera frame)")
     ap.add_argument("--no-cnn", action="store_true", help="template classifier only (ignore models/tile_cnn.pt)")

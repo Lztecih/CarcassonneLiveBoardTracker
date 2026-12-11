@@ -47,6 +47,10 @@ class TrackerConfig:
     players: list[str]                                   # meeple colours in seating (= turn) order
     names: dict = field(default_factory=dict)
     seats: dict = field(default_factory=dict)            # colour -> north/south/east/west (camera frame)
+    figure_lab: dict = field(default_factory=dict)       # colour -> (L, a, b), OpenCV 8-bit Lab: the figures' colour on
+                                                         # this footage where the built-in one (meeples.DEFAULT_LAB) does
+                                                         # not fit.  K: yellow 143,127,186 against the built-in 200,110,194
+                                                         # and its "brighter than L 165" - none of K's 11 yellow figures passed
     roi: tuple | None = None                             # play area x0,y0,x1,y1 in camera pixels
     editions: tuple = ("c3", "c2")
     motion_threshold: float = 0.006                      # share of changed pixels around the board that means "moving"
@@ -115,6 +119,9 @@ class TrackerConfig:
                                                          # cases in stored runs of 9 games it is the only one with the figure
                                                          # booked across the seam around then; the pose is no guard: 4 of 4
                                                          # keyed right re-attachments were of figures read lying (G, H, I)
+    seam_figure_new: bool = False                        # (set by --meeple-fixes) a new figure read on a neighbour of its
+                                                         # player's newest tile, just outside it, is on that tile
+                                                         # (MeepleMixin._onto_newest): J 1183 s, K's knight on move 7
     final_after: float = 15.0                            # calm seconds after the 72nd tile before final scoring
     assume_instant_claims: bool = True                   # a feature completed unclaimed is taken to be claimed and scored
                                                          # on the spot by the player who completed it (never seen on camera)
@@ -182,7 +189,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
     def __init__(self, cfg: TrackerConfig):
         self.cfg = cfg
         self.clf = TileClassifier(cfg.editions, cnn=cfg.cnn)
-        self.det = MeepleDetector(cfg.players, meeple_fixes=cfg.meeple_fixes, cut_outside=cfg.meeple_det_box)
+        self.det = MeepleDetector(cfg.players, lab=cfg.figure_lab, meeple_fixes=cfg.meeple_fixes, cut_outside=cfg.meeple_det_box)
         self.game: Game | None = None
         # lattice: pinned to the start tile
         self.pitch = 0.0

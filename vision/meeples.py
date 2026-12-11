@@ -22,9 +22,13 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from .grid import Lattice
+from .grid import Lattice, table_like
 
-# Rough camera-space colours (OpenCV 8-bit Lab) for the six standard meeple colours.
+# Rough camera-space colours (OpenCV 8-bit Lab) for the six standard meeple colours.  They were
+# measured on one broadcast; another camera, or another copy of the game, shows other colours
+# (game K: yellow figures at 143,127,186 - darker and more amber).  A footage's own colour is
+# given to MeepleDetector as `lab` (tracker: figure_lab, --figure-colour; `python -m vision.meeples`
+# prints it from a frame).
 DEFAULT_LAB = {
     "yellow": (200.0, 110.0, 194.0),
     "blue": (84.0, 129.0, 104.0),
@@ -68,6 +72,12 @@ SHADE_MIN_AREA = 0.05                              # the grown blob: yellow's us
 # measure L 53-73, area 0.035-0.060.  A yellow figure does stand on a seam: C (2,4) 1447 s, a knight
 # with 44-54 % outside - yellow is not the cloth's colour and is never cut.
 OUTSIDE_MAX = 0.5                                  # (cut_outside) share of a blob's pixels outside its tile
+
+
+def lab_hue(lab) -> float:
+    """OpenCV hue (0-180) of a colour given in OpenCV 8-bit Lab."""
+    px = np.clip(np.array([[lab]], np.float32), 0, 255).astype(np.uint8)
+    return float(cv2.cvtColor(cv2.cvtColor(px, cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2HSV)[0, 0, 0])
 
 
 def paste(dst: np.ndarray, src: np.ndarray, a: int, b: int) -> None:
@@ -216,6 +226,7 @@ class MeepleDetector:
         self.cut: list = []                               # last detect(): blobs refused for lying outside their tile
         self.cut_colours: set = set()                     # last detect(): colours judged that way (the cloth's own)
         self.lab = {c: np.array((lab or {}).get(c, DEFAULT_LAB[c]), np.float32) for c in self.colours}
+        self.given = {c for c in self.colours if c in (lab or {})}   # colours measured on this footage
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
 
@@ -301,9 +312,11 @@ class MeepleDetector:
         return float(star - bar)
 
     def _mask(self, lab_img: np.ndarray, colour: str, hsv_img: np.ndarray | None = None) -> np.ndarray:
-        if colour == "yellow" and hsv_img is not None:
+        if colour == "yellow" and hsv_img is not None and colour not in self.given:
             # Yellow sits close to grass green in Lab once the camera blurs it, but its
-            # hue is clearly lower and it is brighter: separate on hue instead.
+            # hue is clearly lower and it is brighter: separate on hue instead.  These bounds
+            # are the broadcast's (its figures: L 190-200); a colour given for the footage is
+            # tested by its distance to that colour, below, like every other colour.
             h, s_, L = hsv_img[..., 0], hsv_img[..., 1], lab_img[..., 0]
             # measured on footage: meeple S 170-200, L 190-200; farmhouse / wall
             # decorations in the same hue sit well below both
@@ -380,8 +393,7 @@ class MeepleDetector:
 
         keep_all = on_board.astype(bool)
         if self.table_lab is not None:
-            wv = np.array([0.35, 1.0, 1.0], np.float32)
-            keep_all &= (((lab - self.table_lab) * wv) ** 2).sum(axis=2) >= 18.0 ** 2
+            keep_all &= ~table_like(lab, self.table_lab)
         out: list[Meeple] = []
         self.near = []
         self.cut = []
@@ -513,3 +525,32 @@ class MeepleDetector:
                 if d < bd:
                     best, bd = (i, j), d
         return best if bd <= 0.62 else None
+
+
+def patch_lab(frame_bgr: np.ndarray, x: int, y: int, r: int = 4) -> tuple[float, float, float]:
+    """Median colour (OpenCV 8-bit Lab) of the square of half-side r round camera pixel (x, y)."""
+    lab = cv2.cvtColor(frame_bgr[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1], cv2.COLOR_BGR2LAB)
+    return tuple(float(v) for v in np.median(lab.reshape(-1, 3), axis=0))
+
+
+def main() -> None:
+    """Print a figure's colour in a frame, as --figure-colour takes it:
+        python -m vision.meeples VIDEO --at 70 --xy 866,641"""
+    import argparse
+    ap = argparse.ArgumentParser(description="the colour of a figure in a frame, for run_video --figure-colour")
+    ap.add_argument("video")
+    ap.add_argument("--at", type=float, required=True, help="time in the video, seconds")
+    ap.add_argument("--xy", required=True, help="a camera pixel on the figure: X,Y")
+    ap.add_argument("--r", type=int, default=4, help="half-side of the square measured (pixels)")
+    a = ap.parse_args()
+    cap = cv2.VideoCapture(a.video)
+    cap.set(cv2.CAP_PROP_POS_MSEC, a.at * 1000)
+    ok, frame = cap.read()
+    if not ok:
+        ap.error(f"no frame at {a.at} s")
+    x, y = (int(v) for v in a.xy.split(","))
+    print(",".join(f"{v:.0f}" for v in patch_lab(frame, x, y, a.r)))
+
+
+if __name__ == "__main__":
+    main()

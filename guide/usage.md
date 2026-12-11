@@ -10,6 +10,10 @@ In `video` and `camera` modes the server also takes the tracker options of
 
 - `--players` meeple colours in seating order (`red blue yellow green black pink`). Who
   moves first is worked out from the first meeples placed.
+- `--figure-colour PLAYER=L,a,b` the colour of one player's figures on this footage (OpenCV
+  8-bit Lab), where another camera or another copy of the game shows them otherwise than the
+  built-in colours: `yellow=143,127,186` on game K. `python -m vision.meeples VIDEO --at
+  SECONDS --xy X,Y` prints it for a figure in a frame (see "Another camera").
 - `--roi` the play area in camera pixels (`x0,y0,x1,y1`). Keep score boards, tile stacks
   and boxes outside it, and stop it short of anything a broadcast lays over the picture
   (bars, banners, panels). A tile under a graphic outside the play area is read from the
@@ -334,7 +338,7 @@ board is right either way and the cause was not looked into.
 
 Four meeples of games G, H and I were never reported at all, and one was reported where
 there is none. The causes were found on the footage, and the option changes four things
-(a fifth, the last below, was added for game J):
+(a fifth was added for game J and a sixth, the last below, for game K):
 
 - **Each tile is compared with the art of its current label, lined up afresh on every
   look** (`TileClassifier.align`). Before, the shift and the template remembered from the
@@ -366,6 +370,19 @@ there is none. The causes were found on the footage, and the option changes four
   Replayed on all nine games, only J changes (moves 53 and 67 right, 13 of 13 meeples at
   1490 s); the other eight are the same event for event, their three re-attachments (E
   334 s and 824 s, H 1404 s, a thief by the key) included.
+- **A new figure just across the seam of its player's newest tile is on that tile.** A
+  player puts a meeple only on the tile they have just laid, so a figure not yet in the
+  game, read on a side neighbour of its player's newest tile (while that tile is one of the
+  recent ones) and at most 0.2 tile outside it in that tile's own frame, is booked to it, its
+  spot kept 0.05 inside. Not when that tile already holds a figure of the colour, for a
+  figure known before, or for one first seen on the neighbour more than 30 s before the tile
+  was laid (`MeepleMixin._onto_newest`). Game J, 1183 s: yellow's farmer at v 0.95 of the
+  newest tile was read every other look at v 0.05 of the tile below; the newest tile lost it
+  at each miss and the older one took it 26 s later (with the retrained detector of the
+  section on game K this happened; with the old one it did not). Game K, 166 s: yellow's
+  knight at the east edge of yellow's newest tile was first big enough to count after blue
+  had laid the next tile, read at u 0.09 of the tile beside it and given to yellow's turn
+  before.
 
 Whatever the option, a candidate meeple that is let go is now logged as a `meeple_drop`
 event with the reason (`tile unlike its art`, `not seen again`, `a neighbour's meeple`,
@@ -820,3 +837,69 @@ the frame's edge. `scripts/demo_new_table.py` makes a clip of it (kept locally, 
 In a live dashboard run of game I at 1.5x every frame was processed and the final was 121-80, as
 offline; at 6x the server drops frames and the final came out 92-85. The same holds on a busy
 machine: while other jobs took the processor, a run of game G at 0.5x skipped frames.
+
+## Another camera and table (game K)
+
+Game K (see [results.md](results.md)) was filmed by another camera: a white table, the 2014 tile
+art, a low-bitrate stream. Run once as it was, the tracker got 36 of 71 whole moves. Four things
+were wrong, each measured on the run and its frames; replayed with all four fixes, the broadcast's
+games keep every whole move (G, H, I, J: 282 of 284) and the final scores of A, C, D, G, H, I, J.
+Two lose one meeple at the end, each a figure the picture barely shows, which the old detector
+had kept by the luck of when it was looked at: B, a yellow knight under the broadcast's bottom
+bar (final 97–83, was 99–83, true 99–83), and E, a yellow farmer seen faint for a minute and
+struck off (90–101, was 91–101). G gains one (14 of 14 meeples at 1803 s, was 13).
+
+- **The yellow figures are another colour** (`--figure-colour`). The built-in yellow test was set
+  on the broadcast (hue 19–34.5, saturation over 145, lightness over 165); K's yellow figures
+  measure Lab 143,127,186 (lightness 110–163, 5th–95th percentile), darker and more amber, and
+  not one pixel of the 11 that stood on a tile passed. Given the footage's colour, a colour is
+  tested by its distance to it, like the others: at the built-in distance (10) that keeps 81 % of
+  the figures' pixels and 0.09 % of the print of the 66 tiles without a yellow figure. The rule
+  that refuses drawn orange discs (`--refuse-orange-figures`) is kept relative to yellow's own
+  hue: 6 below it (the broadcast: 31 → under 25, as before; K: 25 → under 19). The colour is
+  measured with `python -m vision.meeples VIDEO --at SECONDS --xy X,Y` on one figure.
+- **Shadows on a white table were taken for arms** (no option). Hands over the white table throw
+  grey shadows down to lightness 100–140 from 193, more than the table test allowed, and a shadow
+  reaching the edge of the play area counts as an arm: 5–18 % of K's bare table was called "not
+  table" at quiet moments, and cells under it were held back (123 "hand" refusals). A shadow may
+  now take the table down by 47 % of its own lightness. On a table without colour of its own the
+  colour allowed where it is lit is narrowed too, so a pale tile in glare is not taken for table
+  (K turn 53 was: 64 % of its face, over the 35 % at which a cell is refused as bare). Bare table
+  called a thing at the same moments: 2–8 %; of any tile's face called table: at most 16 %. On a table darker than lightness 109 and with colour (the broadcast's blue
+  cloth: lightness 59–66) the test is the old one, bit for bit (`vision.grid.table_like`).
+- **The tile detector did not see half the tiles** (fine-tuned). It was trained on the broadcast's
+  frames and on synthetic boards in the 2021 art on blue or coloured cloth. On K it found 34 of the
+  71 tiles 20 s after they were laid, and `--det gate` holds a tile back until it does: half the
+  tiles were read more than 48 s late and the wrong player was given 23 moves. Synthetic boards
+  were added with both arts, white, grey, black and wooden tables, hand shadows and the softness of
+  a low-bitrate stream (`vision.det_synth --wide`, 3000 boards), and the old detector was trained
+  on, from its own weights, on the old data and both synthetic sets (`det_train --init`, 4000
+  steps, 8 minutes). It finds 69 of K's 71 tiles. On the nine broadcast games it confirms the tiles
+  as the old one did: 1220 of 1302 looks 2 and 10 s after each tile was first seen (old: 1219), at
+  most 2 fewer or 3 more on any game; the detector's own scores on the validation and test games
+  are as before (G precision / recall 98.2 / 98.1 %, old 98.1 / 98.1 %; H 99.3 / 99.2 %, the
+  same). A detector trained from scratch on the same data found 68 of
+  K's tiles but confirmed 18 fewer of those looks (D 8 fewer, I 4), and on D a tile with a figure on
+  its edge then waited ten minutes and three figures were lost; it is not used. No frame of K was
+  trained on. The old weights are kept as `models/variants/tile_det_both_v2.pt`.
+- **A knight on the seam was given to the wrong turn** (part of `--meeple-fixes`). K's tiles lie
+  loosely, and yellow's knight at the edge of yellow's newest tile was read on the older tile
+  beside it, first big enough to count after blue had laid the next tile, so it went to yellow's
+  turn before (2 moves wrong). A new figure just across the seam of its player's newest tile is
+  now booked to that tile (see `--meeple-fixes` above).
+
+| game K | as first run | with the four fixes |
+|---|---|---|
+| whole moves right, of 71 | 36 | **65** |
+| player right | 48 | 69 |
+| meeple decision right | 44 | 67 |
+| tiles at the end | 70 of 72, none wrong | 71 of 72, none wrong |
+| tile read after the move (median) | 48.5 s | 3.2 s |
+| yellow meeples seen | 0 | 10 |
+| meeples on the board at 2500 s, of 12 | 5 | 9 |
+| final score read (true 81–99) | 23–97 | 91–94 |
+
+The six moves still wrong: a blue farmer and a yellow knight missed, a yellow knight read as a
+farmer (3), the placer swapped on one pair of moves (2), and one tile never read in the fast
+finish (1). The players' score track is no help on K: its picture-in-picture is small, the card
+is often not found, and yellow's marker never.

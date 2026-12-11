@@ -230,10 +230,10 @@ class ScoreTrack:
     """Frame-by-frame reader of the score markers.  `read(frame)` ->
     {colour: {"square": n, "lying": bool} | None}."""
 
-    def __init__(self, roi: tuple[int, int, int, int], colours: list[str]):
+    def __init__(self, roi: tuple[int, int, int, int], colours: list[str], lab: dict | None = None):
         self.roi = roi
         self.colours = list(colours)
-        self._md = MeepleDetector(self.colours)
+        self._md = MeepleDetector(self.colours, lab=lab)   # lab: the figures' colours on this footage, if given
         self.H: np.ndarray | None = None          # unit -> frame
         self._since = 0
         self._hist: dict = {}                      # colour -> recent (u, v, pose, length/width) at one spot

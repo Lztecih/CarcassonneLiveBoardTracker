@@ -1,6 +1,8 @@
 """Meeples: seeing them, which feature they claim, and correcting that later."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from carcassonne.engine import Game
@@ -9,7 +11,7 @@ from .. import turn_order
 from ..classify import PAD, S
 from ..features import claim
 from ..grid import Lattice
-from ..meeples import TileBox, from_tile, tile_frame
+from ..meeples import TileBox, from_tile, lab_hue, tile_frame
 from ..templates import TILES
 
 
@@ -26,18 +28,26 @@ def unlike_art(res: np.ndarray, seen: np.ndarray | None, share: float) -> bool:
 # (refuse_orange_figures) Broadcast graphics draw flat orange discs over the board, and yellow's
 # colour test takes them in.  Paint of one flat colour, they are clearly redder than a yellow
 # figure, whose median hue stays well above this even where it is shaded.
-ORANGE_BELOW = 25.0                                        # median OpenCV hue (0-180) of a yellow blob's pixels
+# The broadcast's yellow has hue 31 and its discs a median hue under 25: 6 redder.  Kept as a
+# distance, so a footage whose yellow figures are themselves amber (figure_lab; K: hue 25) keeps them.
+ORANGE_REDDER = 6.0                                        # OpenCV hue (0-180) below the yellow figures' own
 
 
-def orange_disc(colour: str, hues: list) -> bool:
-    """Is a yellow figure, by the median hue of its looks so far, a drawn orange disc?"""
+def orange_disc(colour: str, hues: list, yellow_hue: float) -> bool:
+    """Is a yellow figure, by the median hue of its looks so far, a drawn orange disc?
+    `yellow_hue`: the hue of the footage's yellow figures (lab_hue of the detector's colour)."""
     vals = [h for h in hues if h is not None]
-    return colour == "yellow" and bool(vals) and float(np.median(vals)) < ORANGE_BELOW
+    return colour == "yellow" and bool(vals) and float(np.median(vals)) < yellow_hue - ORANGE_REDDER
 
 
 # Two blobs of one colour on neighbouring tiles closer than this on the board (in tiles, each
 # through its own tile's frame) are one figure seen across the seam (_same_meeple, _across_seam).
 SAME_FIGURE = 0.45
+# (seam_figure_new) A new figure read on a neighbour of its player's newest tile, at most this far
+# (in tiles, in that tile's frame) outside it, is on that tile (_onto_newest); its spot there is
+# kept at least SEAM_IN inside the tile.  A figure first seen on that neighbour more than
+# SEAM_SLACK seconds before the tile was placed is an older figure, left where it is.
+SEAM_NEAR, SEAM_IN, SEAM_SLACK = 0.2, 0.05, 30.0
 
 
 class MeepleMixin:
@@ -127,7 +137,11 @@ class MeepleMixin:
         now = set()
         if getattr(self, "seen_colours", None) is not None:
             self.seen_colours |= {m.colour for _, m in self.last_meeples}
+        own_newest = self._newest_of() if cfg.seam_figure_new else {}
         for g, m in self.last_meeples:
+            if m.colour in own_newest:
+                m = self._onto_newest(m, own_newest[m.colour], have)
+                g = m.cell
             key = (g[0], g[1], m.colour)
             now.add(key)
             self.m_uv[key] = (m.u, m.v)
@@ -150,7 +164,7 @@ class MeepleMixin:
             newest = (g[0], g[1]) == self.game.last_cell or (g[0], g[1]) in self._recent_set or known_before
             if (newest and q["n"] >= cfg.confirm_reads) or \
                     (not newest and q["n"] >= 16 and self.t - q["t0"] >= 10.0 and q["n"] >= q.get("miss", 0)):
-                if cfg.refuse_orange_figures and orange_disc(key[2], q["hue"]):
+                if cfg.refuse_orange_figures and orange_disc(key[2], q["hue"], lab_hue(self.det.lab[key[2]])):
                     self._note_drop(key, "orange disc")    # a drawn graphic: stays a candidate, never placed
                     continue
                 self._place_meeple(key, q)
@@ -473,6 +487,57 @@ class MeepleMixin:
             if np.hypot(a[0] - b[0], a[1] - b[1]) < SAME_FIGURE:
                 return True
         return False
+
+    def _newest_of(self) -> dict:
+        """Each player's newest tile on the board, while it is one of the recent tiles."""
+        best = {}
+        for g, t in self.game.board.items():
+            p = t.get("player")
+            if g != (0, 0) and p is not None and t["turn"] >= best.get(p, (-1, None))[0]:
+                best[p] = (t["turn"], g)
+        return {p: g for p, (_, g) in best.items() if g in self._recent_set}
+
+    def _onto_newest(self, m, last: tuple, have: set):
+        """(seam_figure_new) A figure not in the engine, read on a neighbour of its player's newest
+        tile `last` just outside it, is booked to that tile: a player puts a meeple only on the
+        tile they just placed, and one lying or standing on its border is read on either side as
+        the picture shakes.  J 1183 s: a yellow farmer at v 0.95 of the newest tile (-4,-4) was
+        read on (-4,-3) at v 0.05 every other look; the newest tile lost it at each miss and the
+        older one took it 26 s later.  K 166 s: yellow's knight at u 0.9 of yellow's newest tile
+        (-1,2), first big enough to count after blue's next tile, was read at u 0.09 of (0,2) and
+        booked to yellow's turn before.  Not for a figure of a colour that tile already holds, one
+        known before, or one first seen there well before that tile came.  Returns the figure,
+        moved (its spot and footprint in that tile's frame) or as it was."""
+        g, colour = m.cell, m.colour
+        if g == last or abs(g[0] - last[0]) + abs(g[1] - last[1]) != 1 \
+                or (g[0], g[1], colour) in have or (last[0], last[1], colour) in have \
+                or (g[0], g[1], colour) in self.m_born:
+            return m
+        # how far outside that tile, in its own frame: K's tiles lie loosely, 0.2 tile off the lattice
+        bx, by = self._board_tiles(g, m.u, m.v)
+        u, v = self._tile_uv(last, bx, by)
+        if np.hypot(max(-u, 0.0, u - 1.0), max(-v, 0.0, v - 1.0)) > SEAM_NEAR:
+            return m
+        q = self.m_pending.get((g[0], g[1], colour))
+        if q is not None and q["t0"] < self._placed_at().get(last, self.t) - SEAM_SLACK:
+            return m
+        pts = m.pts
+        if pts is not None:
+            pu, pv = self._tile_uv(last, *self._board_tiles(g, pts[:, 0], pts[:, 1]))
+            pts = np.stack([pu, pv], axis=1).astype(m.pts.dtype)
+        return replace(m, cell=last, u=float(np.clip(u, SEAM_IN, 1 - SEAM_IN)),
+                       v=float(np.clip(v, SEAM_IN, 1 - SEAM_IN)), pts=pts)
+
+    def _tile_uv(self, g: tuple, bx, by):
+        """Board point (in tiles) as (u, v) of tile g, by its frame: _board_tiles turned round."""
+        fr = self._tile_box(g)
+        if fr is None:
+            return bx - g[0], by - g[1]
+        p = self.lat.pitch
+        a = np.radians(fr.angle)
+        c, s = np.cos(a), np.sin(a)
+        x, y = bx - g[0] - 0.5 - fr.dx / p, by - g[1] - 0.5 - fr.dy / p
+        return 0.5 + x * c + y * s, 0.5 - x * s + y * c
 
     def _board_tiles(self, g: tuple, u: float, v: float) -> tuple[float, float]:
         """Point (u, v) of tile g in board coordinates, in tiles (cell g's corner at g), by the

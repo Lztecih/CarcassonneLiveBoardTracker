@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import numpy as np
 
 from carcassonne.engine import Game
+from vision.meeples import Meeple, TileBox
 from vision.tracker import GameTracker, TrackerConfig
+from vision.tracking.meeples import SEAM_IN
 
 
 def _blob(cell, colour, u, v):
@@ -84,3 +86,72 @@ def test_on_the_figure_across_the_seam_is_never_missing():
 def test_off_the_figure_is_taken_for_one_that_left():
     _, calls = _run(False)
     assert calls and calls[0] == (0, 1, "yellow")
+
+
+# --- seam_figure_new: a new figure just across the newest tile's seam is on the newest tile ---
+
+def _newest(**kw):
+    """Yellow lays (0,1); blue lays (0,2), the newest tile, and has not put a figure yet."""
+    tr = GameTracker(TrackerConfig(players=["yellow", "blue"], cnn=False, seam_figure_new=True, **kw))
+    tr.game, tr.t = Game(["yellow", "blue"]), 5.0
+    g = tr.game
+    g.place_tile(0, 1, "U", 1, strict=False)
+    g.end_turn()
+    g.place_tile(0, 2, "E", 1, strict=False)
+    tr._recent_set = tr._recent()
+    return tr
+
+
+def _figure(cell, colour, u, v, pts=None):
+    return Meeple(cell=cell, colour=colour, u=u, v=v, lying=False, area=0.06, box=(0, 0, 1, 1), pts=pts)
+
+
+def test_a_new_figure_just_across_the_newest_tiles_seam_goes_to_the_newest_tile():
+    tr = _newest()
+    pts = np.array([[0.40, 0.93], [0.45, 0.99]], np.float32)
+    m = tr._onto_newest(_figure((0, 1), "blue", 0.42, 0.96, pts), (0, 2), set())
+    assert m.cell == (0, 2) and abs(m.u - 0.42) < 1e-6 and m.v == SEAM_IN
+    assert np.allclose(m.pts, [[0.40, -0.07], [0.45, -0.01]], atol=1e-6)   # the footprint, in the newest tile's frame
+
+
+def test_figures_that_stay_where_they_were_read():
+    tr = _newest()
+    far = _figure((0, 1), "blue", 0.42, 0.5)                              # the middle of the older tile
+    assert tr._onto_newest(far, (0, 2), set()) is far
+    diag = _figure((1, 1), "blue", 0.1, 0.97)                             # not a side neighbour
+    assert tr._onto_newest(diag, (0, 2), set()) is diag
+    near = _figure((0, 1), "blue", 0.42, 0.96)
+    assert tr._onto_newest(near, (0, 2), {(0, 2, "blue")}) is near       # blue already has one there
+    assert tr._onto_newest(near, (0, 2), {(0, 1, "blue")}) is near       # it is an engine meeple
+    tr.m_born[(0, 1, "blue")] = (1.0, 1)                                   # known before
+    assert tr._onto_newest(near, (0, 2), set()) is near
+    tr = _newest()
+    tr.m_pending[(0, 1, "blue")] = {"t0": -40.0}                           # seen there well before the tile came
+    assert tr._onto_newest(near, (0, 2), set()) is near
+    tr.m_pending[(0, 1, "blue")] = {"t0": -10.0}                           # ... or only just before: it moves
+    assert tr._onto_newest(near, (0, 2), set()).cell == (0, 2)
+
+
+def test_each_players_newest_tile_while_it_is_recent():
+    tr = _newest()
+    assert tr._newest_of() == {"yellow": (0, 1), "blue": (0, 2)}
+    tr._recent_set = {(0, 2)}                                              # yellow's tile no longer recent
+    assert tr._newest_of() == {"blue": (0, 2)}
+
+
+def test_the_tile_frame_turns_round():
+    tr = _newest()
+    tr.lat = SimpleNamespace(pitch=60.0)
+    tr._tile_box = lambda g: TileBox(dx=3.0, dy=-2.0, angle=4.0)
+    bx, by = tr._board_tiles((0, 2), 0.3, 0.8)
+    u, v = tr._tile_uv((0, 2), bx, by)
+    assert abs(u - 0.3) < 1e-9 and abs(v - 0.8) < 1e-9
+
+
+def test_the_newest_tiles_own_frame_decides_how_far_out_the_figure_is():
+    tr = _newest()
+    tr.lat = SimpleNamespace(pitch=60.0)
+    boxes = {(0, 2): TileBox(dx=0.0, dy=-15.0, angle=0.0)}               # the newest tile lies a quarter tile high
+    tr._tile_box = lambda g: boxes.get(g)
+    m = tr._onto_newest(_figure((0, 1), "blue", 0.5, 0.6), (0, 2), set())  # 0.4 off its lattice square,
+    assert m.cell == (0, 2) and m.v == SEAM_IN                             # 0.15 off the tile

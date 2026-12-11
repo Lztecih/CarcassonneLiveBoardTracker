@@ -57,14 +57,51 @@ class Lattice:
         return b[0, 0], b[0, 1], (turn + 45.0) % 90.0 - 45.0
 
 
+TABLE_NEAR = 18.0                                   # colour distance (OpenCV 8-bit Lab) under which a pixel is table
+W_LIGHT = 0.35                                      # weight of lightness in it: shading on the cloth is still table
+# A pale table (game K: white, Lab 193,125,128; the broadcast's cloth is dark blue, 63,153,76).
+#  - A hand's shadow takes it down to L 100-140, far more than W_LIGHT allows, and the shadow was
+#    taken for a thing lying on the table: 5-18 % of K's bare table, in blobs that reach the border
+#    like an arm, so tiles laid under them were not seen for minutes.  A shadow may take the table
+#    down by SHADOW_SHARE of its own lightness (bare table still called a thing: 2-8 %).  On a
+#    table darker than L 109 that is less than W_LIGHT already allows, and nothing changes.
+#  - A table with no colour of its own has none where it is lit: unshadowed, 99 % of K's bare
+#    table lies within 8 of its chroma, while a pale city tile under glare lies 9-19 away at
+#    nearly the table's lightness and was called table (K turn 53: 64 % of its face, over the
+#    35 % at which a cell is refused as bare).  So the chroma allowed where the table is lit is
+#    CHROMA_SHARE of the table's own chroma, at least CHROMA_FLOOR, and it opens to TABLE_NEAR
+#    with the depth of shadow (SHADOW_FROM..SHADOW_FULL darker), where K's shadows turn bluish
+#    by up to 12-17.  On a cloth with chroma over 45 (the broadcast's: 58) nothing changes.
+SHADOW_SHARE = 0.47
+CHROMA_SHARE = 0.4
+CHROMA_FLOOR = 8.0
+SHADOW_FROM, SHADOW_FULL = 10.0, 60.0
+
+
+def table_like(lab: np.ndarray, colour: np.ndarray) -> np.ndarray:
+    """Which pixels of an OpenCV 8-bit Lab image (float32, h x w x 3) could be the table of this
+    colour, lit or shaded?  Bool, h x w."""
+    c = np.asarray(colour, np.float32)
+    w_dark = min(W_LIGHT, TABLE_NEAR / max(SHADOW_SHARE * float(c[0]), 1e-6))
+    lit = float(np.clip(CHROMA_SHARE * np.hypot(c[1] - 128.0, c[2] - 128.0), CHROMA_FLOOR, TABLE_NEAR))
+    d = lab - c
+    if w_dark >= W_LIGHT and lit >= TABLE_NEAR:      # a dark, coloured cloth: one distance for all
+        return ((d * np.array([W_LIGHT, 1.0, 1.0], np.float32)) ** 2).sum(axis=2) < TABLE_NEAR ** 2
+    dl = d[..., 0]
+    shade = np.clip((-dl - SHADOW_FROM) / (SHADOW_FULL - SHADOW_FROM), 0.0, 1.0)
+    allowed = lit + (TABLE_NEAR - lit) * shade      # chroma distance allowed at this depth of shadow
+    light = dl * np.where(dl < 0, w_dark, W_LIGHT)
+    return light ** 2 + (d[..., 1] ** 2 + d[..., 2] ** 2) * (TABLE_NEAR / allowed) ** 2 < TABLE_NEAR ** 2
+
+
 def table_mask(frame_bgr: np.ndarray, roi: tuple[int, int, int, int] | None = None,
                colour: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Return (is_table uint8 mask, table colour in Lab).
 
     The table is taken to be the dominant colour inside the region of interest
     (pass `colour` from an earlier call to skip that estimate).  Lightness is
-    down-weighted so shadows on the cloth still count as table.  Only the region
-    of interest is computed; everything outside it is reported as table.
+    down-weighted so shadows on the cloth still count as table (table_like).  Only
+    the region of interest is computed; everything outside it is reported as table.
     """
     H, W = frame_bgr.shape[:2]
     x0, y0, x1, y1 = roi or (0, 0, W, H)
@@ -82,9 +119,8 @@ def table_mask(frame_bgr: np.ndarray, roi: tuple[int, int, int, int] | None = No
                 c0 = np.median(samp[near], axis=0)
     else:
         c0 = np.asarray(colour, np.float32)
-    d2 = (((sub - c0) * w) ** 2).sum(axis=2)
     mask = np.ones((H, W), np.uint8)
-    mask[y0:y1, x0:x1] = d2 < 18.0 ** 2
+    mask[y0:y1, x0:x1] = table_like(sub, c0)
     return mask, c0
 
 
