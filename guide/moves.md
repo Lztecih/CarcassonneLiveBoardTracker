@@ -16,6 +16,9 @@ must be true, and marks what it deduced:
 - the box has 72 tiles with fixed counts, so the types of unread tiles are what is left;
 - a meeple put on a tile in its own turn has the mover's colour, and one still standing
   on a feature its own tile completed must be on another feature.
+- a hidden move the tracker took back is no move: a tile parked on the cloth beside the
+  board is first counted as a tile laid where it cannot be read and withdrawn when the
+  cloth shows again (J: four such cells had made 75 moves for a box of 71).
 
 ```bash
 .venv/bin/python -m vision.clock VIDEO --start S --end E --out clock.json        # optional

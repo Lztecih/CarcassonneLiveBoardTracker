@@ -20,6 +20,7 @@
 | `vision/turn_order.py` | Who laid each tile, inferred over the whole sequence (Viterbi) |
 | `vision/decode_moves.py` | The whole game as 71 moves: who did what, deduced under the rules from a run (and the clock) |
 | `vision/clock.py` | Reads a two-player chess clock beside the board: whose side runs, every switch |
+| `vision/scoretrack.py` | Reads the players' marker meeples on the printed score track beside the board |
 | `server/app.py` | FastAPI + WebSocket; `sim`, `video`, `camera` modes |
 | `web/` | Dashboard (no build step) |
 | `scripts/` | Re-run the development games and the board-move cases; the table-cloth and new-table experiments |
@@ -37,8 +38,8 @@ No public labelled dataset of photographed Carcassonne tiles exists, so:
 
 - `data/reference/` — reference tile art (2014 and 2021 editions) used as templates.
   Publisher artwork, here for local recognition only: do not redistribute.
-- `data/footage/` — test footage (20th World Championship 2026, top-down, nine games; J
-  is the test game, run only to report a result).
+- `data/footage/` — test footage (20th World Championship 2026, top-down, nine games; I
+  and J were each kept aside as a clean test and are used for development since).
   Broadcast footage for local evaluation only: do not redistribute.
 - `data/gt/` — hand-made answer keys per game: final board, scores over time, meeples at
   the end, and for games G, H, I and J every turn (`*_turns.json`).

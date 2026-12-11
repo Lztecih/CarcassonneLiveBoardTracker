@@ -36,6 +36,9 @@ In `video` and `camera` modes the server also takes the tracker options of
   that was read late, is kept when the order of play is re-decided elsewhere, and is
   judged again when a tile is re-labelled after its turn (off by default; see "Claims made
   and taken back on the spot").
+- `--score-track` a rough box round the players' own score track (`x0,y0,x1,y1`). A game
+  joined in progress then starts from the points the track shows (off by default; see
+  "The players' score track").
 - `--meeple-cnn` read whether a yellow meeple stands or lies with the trained pose CNN
   instead of its silhouette (off by default; see [models.md](models.md)).
 - `--seats` which side of the picture each player sits on; used for the "hand came
@@ -112,14 +115,79 @@ were read at once, all right.
   of a meeple standing on it. The order among tiles that were already down is not known, so
   the player can be wrong for them (right for all three on J).
 - **A meeple still standing** on one of them is found and booked like any other (J move 3).
-- **A meeple placed and taken back** in one of those turns cannot be known, and no claim is
-  assumed for a turn nobody watched. J's first move was such a claim, 4 points: one of its
-  5 misses, and it cannot be fixed.
-- **So the scores are not totals.** The state carries `meta.joined_after` (the number of
-  moves not watched, 0 for a game watched from its start tile). The screen then hides the
-  score numbers and says "no total: joined after 3 moves". `S` brings them back as
-  `+58`, labelled "since move 4", and the card at the end of the game names no winner.
-  `run_video` prints the same note under its final scores.
+- **A meeple placed and taken back** in one of those turns cannot be seen, and no claim is
+  assumed for a turn nobody watched. J's first move was such a claim, 4 points.
+- **Without the score track the scores are not totals.** The state carries
+  `meta.joined_after` (the number of moves not watched, 0 for a game watched from its start
+  tile). The screen then hides the score numbers and says "no total: joined after 3
+  moves". `S` brings them back as `+58`, labelled "since move 4", and the card at the end
+  of the game names no winner. `run_video` prints the same note under its final scores.
+- **With `--score-track` the game starts from what the players have booked themselves**,
+  see the next section. The scores are totals again and the screen shows them as usual.
+
+### The players' score track (`--score-track`)
+
+Players book their points on a printed track beside the board, one marker meeple each.
+`--score-track x0,y0,x1,y1` is a rough box round that card in camera pixels, like
+`--clock-roi`. The card is found inside the box by its colours, its four quarter turns are
+told apart by the print (every fifth square is dark), and each marker is read as the
+square it stands on. A marker lying flat counts 50 more, the habit at these tables. A
+frame with a hand over the card, or a marker between two squares, gives no reading
+rather than a guess. One read takes about 5 ms and is made once a second
+(`vision/scoretrack.py`).
+
+**What it is used for: the starting score of a game joined in progress.** At the first
+quiet moment after the join (both markers unchanged for 3 s, no claim still to be decided,
+nothing banked in the last 10 s, because a marker is moved a few seconds after the
+points fall) the points on the track minus the points the tracker has banked itself are
+what was scored before the camera came (`meta.score_base`, timeline `score_base`).
+
+- Where the board explains those points in exactly one way, they become claims in the
+  turns nobody watched, so the move list has them. Only a city or road that was complete
+  with nobody on it and whose last tile is known is considered: all its tiles but one
+  are the start tile. J: the track stood at yellow 4, blue 0, and the one such feature is
+  the 4-point city closed by the tile at (0,-1), laid by yellow. Move 1 gets yellow's
+  claim.
+- Otherwise the points are carried into the scores without a move to hang them on.
+- A track that shows less than the tracker has banked is not believed yet.
+
+Share of quiet seconds (reading unchanged for 5 s, no turn closed in the 20 s before) in
+which the reading equals the points banked by the turn-by-turn key, per marker:
+
+| game | blue | yellow | card found |
+|---|---|---|---|
+| G | 598 of 599 | 586 of 586 | box `360,375,650,770` |
+| H | 326 of 326 | 586 of 586 | box `410,380,685,775`, lost from 1384 s on |
+| I | 634 of 674 | 594 of 598 | box `360,375,650,770` |
+| J | 488 of 488 | 485 of 495 | box `410,380,685,775` |
+
+- The 40 seconds on I and the 10 on J are the players: a marker moved 61 s and about
+  35 s after its turn.
+- The square positions were calibrated on J. G, H and I were only measured, with numbers
+  alone, and never looked at.
+- **It corrected J's key.** Blue's readings were 2 above the key from move 30 on. Checked
+  by eye on enlarged pictures of the card, the track is right: blue went from 8 to 14 at
+  move 30, and the game ends at yellow 99, blue 85. Replayed under the rules, the key
+  gives those numbers only with a claim at move 30 and a farmer at move 62, which is what
+  the tracker had read on both moves (see [results.md](results.md)).
+
+Limits:
+
+- **Lying against standing** was set on yellow markers. On J's whole run a lying blue
+  marker was read as standing both times it lay (73 and 85 in the final scoring, read 23
+  and 35), and yellow's lying marker flickered to standing for a few seconds twice (12 for
+  62 around 1460 s).
+- **A marker left between two squares** is refused on most frames but settled once on the
+  neighbour (blue 15 for 14 at 921 s, for a moment).
+- Neither touched J's starting score, which is taken once, 33 s after the join, with both
+  markers below 50. But it is taken from one settled reading: a marker standing between
+  two squares at that moment could put it one point off.
+- On H the card is lost from 1384 s on: its colour blob merges with something beside it.
+  This was seen in numbers only; no picture of the card on G, H or I was opened.
+- The table of square positions is for this printed card. Another print needs its own
+  table (the module's header says how).
+- The track is not yet used to check claims during the game, though it could: on J it
+  shows that the claim of move 30 was made.
 
 ### Tiles beyond the play area (`--read-past-roi`)
 

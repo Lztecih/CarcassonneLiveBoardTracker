@@ -15,35 +15,36 @@ Lz1 and Lz2, and the broadcast's own graphics round the table are blacked out.*
 ## Results
 
 Four recorded two-player tournament games of 71 moves each, scored against turn-by-turn
-answer keys made by hand. G, H and I were used to build the system. J is the test: a game
-nobody looked at while building, its key made without the tracker, run once at the end.
+answer keys made by hand. All four have been used to build the system. I and J were each
+run once as a clean test first: a game nobody had looked at, its key made without the
+tracker.
 
-| | Game G | Game H | Game I | Game J (test) |
+| | Game G | Game H | Game I | Game J |
 |---|---|---|---|---|
 | Tiles read right, of 72 | 72 | 72 | 72 | 72 |
-| Whole moves right, of 71 | 69 | 71 | 71 | **66** |
-| Final score read (true) | 75–104 (75–104) | 123–79 (123–79) | 107–96 (107–96) | 95–85 (111–86) |
+| Whole moves right, of 71 | 69 | 71 | 71 | 71 |
+| Final score read (true) | 75–104 (75–104) | 123–79 (123–79) | 107–96 (107–96) | 99–85 (99–85) |
+| As a clean test, before any fix on it | – | – | 69 | **68** |
 
 - A whole move counts only if the tile, its cell and rotation, the player and the meeple
   decision are all right.
 - The tile and the player are right on all 284 moves. Every miss is a meeple decision.
-- **Games used for building: 211 of 213 (99 %).** The 2 misses are one knight on G, on a
-  part of a tile the camera never shows.
-- **Test game: 66 of 71 (93 %).** The 5 misses:
-  - a claim made before the camera came to the table (its first 3 moves are off camera);
-  - a claim the tracker assumed and the player did not make;
-  - a farmer lying across the border of two tiles: booked right at first, then taken for
-    a thief when the road beside it was completed, which also cancelled a claim that had
-    been worked out correctly (2 moves);
-  - a blue figure at the end of a road, booked as a farmer where the key has a thief.
+- **Now: 282 of 284 (99 %).** The 2 misses left are one knight on G, on a part of a tile
+  the camera never shows.
+- **The clean tests: I 69 of 71, J 68 of 71 (96 %).** J's three misses, all fixed since:
+  - a claim made before the camera came to the table (its first 3 moves are off camera),
+    now taken from the players' own score track;
+  - a farmer lying across the border of two tiles, booked right at first and then taken
+    for a thief when the road beside it was completed, which also cancelled a claim that
+    had been worked out correctly (2 moves).
 
-  None of them comes from a graphic the broadcast drew over the board.
-- The broadcast shows no score for J, so its true score is the key replayed under the
-  rules. The players' own score track ends near 98–86: about 12 points fewer for yellow than
-  the rules give for the board as the key has it. Which is right was not settled.
-- Game I was the test before J. Its last two misses were traced and fixed, which makes it
-  a building game. The full account is in [guide/results.md](guide/results.md) and
-  [guide/usage.md](guide/usage.md).
+  None of them came from a graphic the broadcast drew over the board.
+- **J's key was wrong on two moves**, and this page first said 66 of 71. The players book
+  their points on a score track beside the board. Read by the new score-track reader and
+  checked by eye, it shows a claim the key did not have (move 30) and ends at 99–85, which
+  the rules give only if the figure of move 62 is a farmer. The tracker had read both
+  moves that way. The account is in [guide/results.md](guide/results.md).
+- No game of this broadcast is left that has not been used.
 
 ## How it works
 
@@ -60,7 +61,8 @@ nobody looked at while building, its key made without the tracker, run once at t
    stands on its tile, and whether it stands or lies, says which road, city, monastery or
    field it claims.
 4. **Close the move** when the turn changes. A chess clock beside the board, if there is
-   one, says whose turn it is.
+   one, says whose turn it is. The players' own score track, if it is in the picture,
+   gives the starting score of a game the camera joined late.
 5. **Decode the game.** `vision.decode_moves` solves the finished game as a whole under the
    rules and fills in what was not seen. Scores come from replaying the move log through a
    rules engine.
@@ -112,38 +114,43 @@ video and tile art, and the detector and classifier trained first
   was tried.
 - A meeple on a part of a tile the camera never shows cannot be found (the 2 misses on G).
 - A game joined in progress: the tiles already on the table are read, but a meeple placed
-  and taken back before the camera came cannot be known (1 miss on J). The screen then
-  shows points since the join, not totals.
+  and taken back before the camera came cannot be seen. With `--score-track` the game
+  starts from the players' own score track (J: move 1's claim and the right total).
+  Without it the screen shows points since the join, not totals.
+- The score track is read for that starting score only. It is not yet used to check
+  claims during the game, and a blue marker lying flat on a dark square was read as
+  standing (50 points short) at the end of J.
 - A meeple placed and taken back within a second or two is not seen at all. The tracker
-  assumes the claim whenever a tile finishes a road or city nobody holds. Of the 40 such
-  claims in the four keys it has 38; on J it also assumed one the player did not make.
+  assumes the claim whenever a tile finishes a road or city nobody holds. All 41 such
+  claims in the four keys are in the move log (one of them, made before the camera came,
+  through the score track). On G it also assumed one that was not made, on the city the
+  hidden knight holds.
 - Blue meeples are the weak spot. Whether a blue figure stands or lies often cannot be told
   from above at about 60 px per tile, on a blue cloth, so its feature is decided mostly by
   where it stands. On three other games a blue farmer lying next to a road or a city was
-  booked on that road or city, and on J a blue figure at the end of a road was booked as a
-  farmer.
-- A figure lying across the border of two tiles can be booked on either tile and change
-  over later (2 of the misses on J).
+  booked on that road or city.
+- A figure lying across the border of two tiles can be booked on either tile. One seen
+  just across the border is now taken for the same figure (2 misses on J's test run).
 - A graphic the broadcast draws over the board can be taken for a meeple. The orange discs
   of this broadcast are told apart by their colour and refused; a mark of another colour
   would not be.
 - The play area (`--roi`) has to stop short of the broadcast's own bars and banners. A tile
   under one is read from the part that shows, but only when it lies outside the play area.
 - Live scores are less sure than the move log, because one wrong meeple can move a whole
-  field or city. The final score is exact on G, H and I. On J it is off by 1 and 16
-  points, and on five more games, which have no turn-by-turn key, by up to 15.
+  field or city. The final score is exact on G, H, I and J. On five more games, which
+  have no turn-by-turn key, it is off by up to 15.
 
 ## More
 
 | Page | What is in it |
 |---|---|
-| [guide/usage.md](guide/usage.md) | Every option, the screen, camera setup, a moved board, tiles beyond the play area, a new table |
+| [guide/usage.md](guide/usage.md) | Every option, the screen, camera setup, a moved board, a game joined in progress and the score track, tiles beyond the play area, a new table |
 | [guide/results.md](guide/results.md) | How accuracy is measured and every result, game by game |
 | [guide/models.md](guide/models.md) | Training the tile detector, the tile classifier and the optional meeple pose CNN |
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (312 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (353 tests).
 
 ## Credits
 

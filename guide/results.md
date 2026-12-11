@@ -16,15 +16,20 @@ meeples right against a hand-made list of the meeples on the board at one moment
 | G | 72 / 72 | 69 / 71 | 75–104 (75–104) | – |
 | H | 72 / 72 | 71 / 71 | 123–79 (123–79) | – |
 | I | 72 / 72 | 71 / 71 | 107–96 (107–96) | – |
-| J, the test | 72 / 72 | 66 / 71 | 95–85 (111–86 under the rules) | 11 of 13 at 1490 s |
+| J | 72 / 72 | 71 / 71 | 99–85 (99–85) | 13 of 13 at 1490 s |
 | A | 70 / 70 | no key | 98–101 (98–98) | – |
 | B | 72 / 72 | no key | 103–83 (99–83) | 13 of 13 at 1920 s |
 | C | 72 / 72 | no key | 78–96 (73–105) | 12 of 14 at 1452 s |
 | D | 72 / 72 | no key | 117–79 (111–84 in the broadcast's box) | 11 of 14 at 1633 s |
 | E | 71 / 71 | no key | 91–101 (91–116) | 12 of 13 at 1848 s |
 
-G, H and I together: 211 of 213 whole moves. They were used to build the system. J was
-not: 66 of 71.
+G, H, I and J together: 282 of 284 whole moves. All four were used to build the system.
+I and J were each run once as a clean test first: I 69 of 71, J 68 of 71 (below).
+
+J's row is a run of the final code with `--score-track 410,380,685,775`. The other eight
+rows are runs of the same code without the late-join and score-track changes, which
+nothing reaches in a game watched from its start tile. G was run again on the final code
+as a check: the same, event for event.
 
 - **G.** Both misses are one knight on a part of a tile the camera never shows.
 - **I** was the test game until this round, at 69 of 71. Its two misses were then opened
@@ -34,45 +39,48 @@ not: 66 of 71.
     (`--claim-fixes`).
   - Move 50, a blue farmer the key does not have: a blob of seam and cloth beside the
     tile's corner. Fixed (`--meeple-det-box`). Both are described in [usage.md](usage.md).
-- **J** is the new test game: round 1 of the same broadcast, the only game of it not yet
-  used. Its keys were made by eye without running any part of the tracker, and the
-  tracker ran on it once, after the fixes above. The picture comes to the table three
-  moves in. This round has no score box, so the key's ten instant claims were worked out
-  from the players' own score track.
-  - The tile and the player are right on all 71 moves. Whole moves: 64 of the 68 on
-    camera, 2 of the 3 before it.
-  - **Move 1, off camera.** Yellow's instant claim of a 4-point city. A turn that was not
-    watched gets no claim.
-  - **Move 30.** The tile finishes blue's road and a second, 2-point road nobody holds.
-    Blue had a meeple in hand and, by the key, let it go. The tracker assumed the claim:
-    2 points too many for blue.
-  - **Moves 53 and 67.** Yellow's farmer lies across the border between its tile and the
-    tile below. It is booked as a farmer in the right field at first. Later it is measured
-    on the lower tile now and then. When the road on its own tile was finished at move 67
-    and the figure was not found there for a moment, it was taken for that road's thief,
-    which cancelled the claim correctly assumed for move 67. The points come out the same
-    and the farmer is found again on the lower tile, but both moves are wrong.
-  - **Move 62.** A blue figure at the end of a road, on the border to the next tile. The
-    key has a thief. The tracker booked a thief, then changed it to a farmer: a blue
-    figure's pose cannot be read, so the footprint decided. Blue loses the road's 3
-    points, and the big field now holds two blue farmers against one yellow, so its 12
-    points go to blue alone.
-  - **Score.** Read 95–85. The key replayed under the rules gives 111–86: yellow's 16
-    are the 4 of move 1 and the 12 of that field. The players' own score track ends near
-    98–86, so they did not give yellow the 12 either. Two readings fit, neither fully:
-    the players mis-scored a field both held, or the figure of move 62 was a farmer as
-    the tracker has it (the key's author was unsure of it), and then blue's 3 points for
-    the road do not fit the track. Not settled.
-  - **Meeples at 1490 s:** the two that differ are the yellow farmer, booked on the lower
-    of its two tiles in the same field, and the blue figure of move 62.
-  - **No miss comes from a broadcast graphic**, though the commentators drew over this
+- **J** was the test game of this round: round 1 of the same broadcast, the only game of
+  it not yet used. Its keys were made by eye without running any part of the tracker, and
+  the tracker ran on it once, after the fixes above. The picture comes to the table three
+  moves in. This round has no score box, so the key's instant claims were worked out from
+  the players' own score track.
+  - **The test run: 68 of 71.** The tile and the player were right on all 71 moves. The
+    three misses:
+    - **Move 1, before the camera came.** Yellow's instant claim of a 4-point city. A turn
+      that was not watched gets no assumed claim.
+    - **Moves 53 and 67.** Yellow's farmer lies across the border between its tile and the
+      tile below. It was booked as a farmer in the right field at first, then measured on
+      the lower tile now and then. When the road on its own tile was finished at move 67
+      and the figure was not found there for a moment, it was taken for that road's thief,
+      which cancelled the claim correctly assumed for move 67.
+  - **The key was wrong on two moves, and this page first said 66 of 71.** The reader of
+    the players' score track, built afterwards, read blue 2 points above the key from move
+    30 on. Looked at on enlarged pictures of the card, the track is right:
+    - **Move 30:** blue's marker goes from 8 to 14. The tile finishes blue's 4-point road
+      and a second, 2-point road nobody held. The key had no claim on it, the tracker had
+      assumed one, and the players booked it.
+    - **Move 62:** a blue figure at the end of a road, on the border to the next tile. The
+      key had a thief, its author unsure. The tracker booked a farmer. The track ends at
+      yellow 99, blue 85, and the key replayed under the rules gives exactly that only
+      with a farmer there: the big field then holds two blue farmers against one yellow
+      and its 12 points are blue's alone, and blue has no 3 points for the road.
+    - With both corrected the key gives 62–35 before the final scoring and 99–85 after
+      it, the numbers on the track. As first made it gave 62–33 and 111–86, and the
+      by-eye readings of the track noted with it were 2 low for blue.
+  - **After the test J became a building game**, like I before it:
+    - Moves 53 and 67 are fixed (`--meeple-fixes`: a figure seen just across its tile's
+      border has not left the table).
+    - Move 1 is taken from the score track (`--score-track`): the track stood at yellow 4,
+      blue 0 when the camera came, and the one feature that explains it is that city.
+    - On the final code: 71 of 71, the final score 99–85 as on the track, 13 of 13
+      meeples at 1490 s. The run differs from the one without the score track in move 1
+      alone.
+  - **No miss came from a broadcast graphic**, though the commentators drew over this
     game as well (magenta lines, a grid overlay, a meeple pictogram).
-  - The whole-game decoder adds four moves it marks unknown, from tiles the players
-    parked beside the board, and says itself that 75 moves cannot be. The 71 real moves
-    score the same with and without it.
-  - Two faults in the scoring tools showed on J and were fixed after the run, without
-    running the tracker again: the decoder stopped with an error when several tiles are
-    first seen in one frame, and the comparison could not print a key entry with no time.
+  - Three faults in the scoring tools showed on J and were fixed without changing the
+    tracker: the decoder stopped with an error when several tiles are first seen in one
+    frame, the comparison could not print a key entry with no time, and the decoder
+    counted four tiles parked beside the board as moves (75 moves for a box of 71).
 - **A.** Blue has 3 points too many, which was not traced. The key is the board two tiles
   before the end, so 70 tiles are checked.
 - **B.** The play area used to take in the broadcast's bottom band, where a name banner
