@@ -122,6 +122,12 @@ function applyMock(s) {
     if (p) p.pending = 4;
   }
   if (MOCK.includes("moves")) mockMoves(s);
+  if (MOCK.includes("late")) s.meta = { ...(s.meta || {}), joined_after: 3 };     // joined after three moves
+  if (MOCK.includes("final") && !s.final) {
+    const scores = Object.fromEntries((s.players || []).map((x) => [x.id, x.score ?? 0]));
+    const top = Math.max(...Object.values(scores), 0);
+    s.final = { scores, breakdown: {}, winner: Object.keys(scores).filter((k) => scores[k] === top) };
+  }
   if (MOCK.includes("lost")) {
     s.meta = { ...(s.meta || {}), status: "lost" };
     s.insights = [{ kind: "bag", player: null, cells: [], text: "The board is being moved — holding the last read." }, ...(s.insights || [])];
@@ -176,6 +182,7 @@ function render(s) {
   }
   prev.maxEventId = maxId;
 
+  followLateJoin(s);
   renderTop(s, animate);
   renderScores(s);
   renderDrawn(s);
@@ -265,7 +272,7 @@ function renderScores(s) {
       card.innerHTML = `
         <div class="sc-head"><span class="sc-chip"></span><span class="sc-name"></span>
           <span class="sc-tags"><span class="tag tag-turn">To play</span><span class="tag tag-lead">Leads</span></span></div>
-        <div class="sc-nums"><span class="sc-score"></span><span class="pend" hidden></span><span class="sc-proj"><span class="arrow">→</span><span class="pv"></span><span class="pk">if it ended now</span></span></div>
+        <div class="sc-nums"><span class="sc-score"></span><span class="sc-since" hidden></span><span class="pend" hidden></span><span class="sc-proj"><span class="arrow">→</span><span class="pv"></span><span class="pk">if it ended now</span></span></div>
         <div class="sc-pips" aria-label="meeples in hand"></div>`;
       host.appendChild(card);
       scoreCards.set(p.id, card);
@@ -275,7 +282,8 @@ function renderScores(s) {
   renderSideScores(s, players);
   const scores = players.map((p) => p.score ?? 0);
   const best = Math.max(...scores, 0);
-  const leaders = players.filter((p) => (p.score ?? 0) === best && best > 0).map((p) => p.id);
+  const from = scoresFrom(s);
+  const leaders = from ? [] : players.filter((p) => (p.score ?? 0) === best && best > 0).map((p) => p.id);
   const total = meeplesPerPlayer();
   for (const p of players) {
     const card = scoreCards.get(p.id);
@@ -288,9 +296,10 @@ function renderScores(s) {
     card.querySelector(".sc-name").textContent = p.name || p.id;
     const sc = card.querySelector(".sc-score");
     const old = sc.textContent;
-    sc.textContent = p.score ?? 0;
-    if (old !== "" && old !== String(p.score ?? 0)) retrigger(sc, "bump");
-    card.querySelector(".pv").textContent = p.projected ?? p.score ?? 0;
+    sc.textContent = pts(p.score ?? 0, from);
+    if (old !== "" && old !== sc.textContent) retrigger(sc, "bump");
+    card.querySelector(".pv").textContent = pts(p.projected ?? p.score ?? 0, from);
+    setSince(card.querySelector(".sc-since"), from);
     setPending(card.querySelector(".pend"), p.pending);
     const pipKey = `${p.meeples_left}`;
     if (card.dataset.pips !== pipKey) {
@@ -306,6 +315,17 @@ function renderScores(s) {
       pips.setAttribute("aria-label", `${left} of ${total} meeples in hand`);
     }
   }
+}
+
+// ---- a game joined in progress: the tracker counts points from the first move it watched
+// (meta.joined_after moves were already on the table), so a score is shown as "+58", never as a total
+function scoresFrom(s) { const n = s?.meta?.joined_after | 0; return n > 0 ? n + 1 : 0; }
+function pts(v, from) { return from ? `+${v}` : String(v); }
+function setSince(node, from) {
+  if (!node) return;
+  node.hidden = !from;
+  node.textContent = !from ? "" : showScores ? `since move ${from}` : `no total: joined after ${from - 1} move${from > 2 ? "s" : ""}`;
+  node.title = from ? `The camera joined after ${from - 1} move${from > 2 ? "s" : ""}: points scored before that are unknown` : "";
 }
 
 // ---- stage side panel score block: meeple, "67 (77)", name, meeples in hand
@@ -326,8 +346,13 @@ function renderSideScores(s, players) {
         <div class="ss-pips"></div>`;
       host.appendChild(row); sideRows.set(p.id, row);
     }
+    const since = document.createElement("p");
+    since.className = "ss-since"; since.hidden = true;
+    host.appendChild(since);
     prev.sideIds = ids;
   }
+  const from = scoresFrom(s);
+  setSince(host.querySelector(".ss-since"), from);
   const total = meeplesPerPlayer();
   for (const p of players) {
     const row = sideRows.get(p.id);
@@ -335,8 +360,8 @@ function renderSideScores(s, players) {
     row.style.setProperty("--pc", p.color);
     row.style.setProperty("--pc-ink", inkOn(p.color));
     row.classList.toggle("active", !!(s.turn && s.turn.player === p.id && s.turn.phase !== "over" && !s.final));
-    row.querySelector(".ss-score").textContent = p.score ?? 0;
-    row.querySelector(".ss-proj").textContent = `(${p.projected ?? p.score ?? 0})`;
+    row.querySelector(".ss-score").textContent = pts(p.score ?? 0, from);
+    row.querySelector(".ss-proj").textContent = `(${pts(p.projected ?? p.score ?? 0, from)})`;
     setPending(row.querySelector(".pend"), p.pending);
     row.querySelector(".ss-n").textContent = p.name || p.id;
     const left = p.meeples_left ?? 0;
@@ -391,6 +416,18 @@ function applyScores() {
 function toggleScores() {
   showScores = !showScores;
   try { localStorage.setItem("cz-scores", showScores ? "on" : "off"); } catch (e) { /* ignore */ }
+  applyScores();
+  if (lastState) renderScores(lastState);              // the late-join caption says which of the two it is
+}
+// A game joined in progress has no true score: the numbers go off when the join is first seen
+// (S brings back the points since the join); a game watched from its start returns to the user's choice.
+let lateJoin = 0;
+function followLateJoin(s) {
+  const from = scoresFrom(s);
+  if (from === lateJoin) return;
+  if (from && !lateJoin) showScores = false;
+  else if (!from) { try { showScores = localStorage.getItem("cz-scores") !== "off"; } catch (e) { showScores = true; } }
+  lateJoin = from;
   applyScores();
 }
 
@@ -570,10 +607,15 @@ function renderFinal(s) {
   const f = s.final;
   const box = $("final");
   if (!f) { box.hidden = true; prev.finalSig = ""; return; }
-  const sig = JSON.stringify(f);
+  const from = scoresFrom(s);
+  const sig = JSON.stringify(f) + from;
   if (sig === prev.finalSig) return;
   prev.finalSig = sig;
-  const winners = (f.winner || []).map((id) => playerById(s, id)?.name || id);
+  // joined late: the points before the camera came are unknown, so there is no total and no winner to name
+  const winners = from ? [] : (f.winner || []).map((id) => playerById(s, id)?.name || id);
+  box.querySelector(".final-k").textContent = from ? `Points since move ${from}` : "Final result";
+  box.querySelector(".final-hint").textContent = (from ? `The first ${from - 1} move${from > 2 ? "s were" : " was"} played before the camera came: no final total. ` : "") +
+    "Click anywhere to see the final board";
   $("final-winner").textContent = winners.length > 1 ? `${winners.join(" & ")} share the win` : winners.length ? `${winners[0]} wins` : "Game over";
   const rows = Object.entries(f.scores || {}).sort((a, b) => b[1] - a[1]);
   $("final-scores").innerHTML = rows.map(([id, sc]) => {
@@ -581,8 +623,8 @@ function renderFinal(s) {
     const bd = f.breakdown?.[id];
     const parts = bd ? ["city", "road", "monastery", "field"].filter((k) => typeof bd[k] === "number")
       .map((k) => `<span>${k === "field" ? "farms" : k === "city" ? "cities" : k === "road" ? "roads" : "monasteries"} ${bd[k]}</span>`).join("") : "";
-    return `<li style="--pc:${p ? p.color : "#888"}" class="${(f.winner || []).includes(id) ? "win" : ""}">
-      <span class="fs-chip"></span><span class="fs-name">${esc(p?.name || id)}</span><span class="fs-score">${sc}</span>
+    return `<li style="--pc:${p ? p.color : "#888"}" class="${!from && (f.winner || []).includes(id) ? "win" : ""}">
+      <span class="fs-chip"></span><span class="fs-name">${esc(p?.name || id)}</span><span class="fs-score">${pts(sc, from)}</span>
       <span class="fs-bd">${parts}</span></li>`;
   }).join("");
   box.hidden = false;

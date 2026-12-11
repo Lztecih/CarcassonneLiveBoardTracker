@@ -111,6 +111,9 @@ video and tile art, and the detector and classifier trained first
   from one broadcast with a blue cloth. On a second table (black cloth) only tile finding
   was tried.
 - A meeple on a part of a tile the camera never shows cannot be found (the 2 misses on G).
+- A game joined in progress: the tiles already on the table are read, but a meeple placed
+  and taken back before the camera came cannot be known (1 miss on J). The screen then
+  shows points since the join, not totals.
 - A meeple placed and taken back within a second or two is not seen at all. The tracker
   assumes the claim whenever a tile finishes a road or city nobody holds. Of the 40 such
   claims in the four keys it has 38; on J it also assumed one the player did not make.

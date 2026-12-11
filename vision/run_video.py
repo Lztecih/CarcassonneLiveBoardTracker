@@ -182,6 +182,8 @@ def main() -> None:
     print(f"tiles on board: {len(g.board)}   bag: {st['bag']['remaining']}   turn {st['turn']['number']}")
     for p in st["players"]:
         print(f"  {p['name']:18s} score {p['score']:3d}  projected {p['projected']:3d}  meeples left {p['meeples_left']}")
+    if tr.joined_after:
+        print(f"  the camera joined after move {tr.joined_after}: these are points since move {tr.joined_after + 1}, not totals")
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         board = [{"x": x, "y": y, "type": t["type"], "rot": t["rot"], "turn": t["turn"], "player": t["player"]}

@@ -276,7 +276,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.m_ghost: dict = {}                          # stats of a meeple dropped as "young": it may come back
         self.cleanup = False                             # the table is being cleared: nothing new is played
         self.edge_sides: set = set()                     # sides of the play area the board runs into
-        self.joined_after = 0                            # tiles already down when the game was first found
+        self.pre_join: set = set()                       # tiles already down when the game was first found (see joined_after)
         self.timeline: list[dict] = []                   # what was detected and when (for evaluation)
         self.clock_reader = None                         # vision.clock.ClockReader, made on the first frame if cfg.clock
         self.clock_map: dict | None = None               # display -> player (None: clock off / not set up yet)
@@ -381,6 +381,14 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 self.burst, self.burst_w = np.zeros(2), 0.0
             self.calm += 1
 
+    @property
+    def joined_after(self) -> int:
+        """Moves played before the camera came to the table (0: watched from the start tile).
+        Those turns were not watched: a meeple placed and taken back in one of them, and the
+        points it scored, cannot be known, so the scores are points since then, not totals."""
+        board = self.game.board if self.game is not None else {}
+        return sum(1 for c in self.pre_join if c in board)
+
     def state(self) -> dict | None:
         if self.game is None:
             return None
@@ -398,8 +406,15 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
             sides = " and ".join(sorted(self.edge_sides))
             notes.append(f"The board reaches the {sides} edge of the play area: tiles there cannot be read. "
                          "Shift the board or widen the play area.")
-        if self.joined_after:
-            notes.append(f"Joined after {self.joined_after} tiles had been placed: points scored before that are unknown.")
+        n = self.joined_after
+        if n:
+            for e in st["events"]:                        # no totals, so the end of the game names no winner
+                if e.get("kind") == "final":
+                    ranked = sorted(((st.get("final") or {}).get("scores") or {}).items(), key=lambda kv: -kv[1])
+                    e["player"], e["text"] = None, (f"Game over. Points since move {n + 1}: "
+                                                   + ", ".join(f"{self.game.name(p)} {v}" for p, v in ranked) + ".")
+            notes.append(f"The camera joined after {n} move{'s' if n > 1 else ''}: points scored before that are unknown, "
+                         f"so the scores count from move {n + 1} and are not totals.")
         st["insights"] = [{"kind": "camera", "player": None, "cells": [], "text": s_} for s_ in notes] + st.get("insights", [])
         for pl in st["players"]:
             hist = self.m_seen.get(pl["id"])
@@ -424,6 +439,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 mp["lying"] = foot["lying"]
         st["moves"] = self.moves()
         st.setdefault("meta", {})["verify"] = self.verifies[-1] if self.verifies else None
+        st["meta"]["joined_after"] = n                  # > 0: the scores are points since move n + 1, not totals
         return st
 
     def moves(self) -> list:
@@ -433,7 +449,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         n, t0 (tile came to rest), t1 (turn closed, None while open), player, cell, type,
         rot, meeple (None or {colour, feature_type, feature_id, seen}; seen False = inferred
         instant claim), returned (meeples back through this move), points ({player: points}
-        through this move), flags (moved / read_late / placer_inferred / open).
+        through this move), flags (moved / read_late / placer_inferred / before_camera / open).
         """
         g = self.game
         if g is None:
@@ -457,6 +473,8 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                     flags.append("read_late")
                 if c in reordered:
                     flags.append("placer_inferred")
+                if c in self.pre_join:
+                    flags.append("before_camera")         # already down when the camera came: turn not watched
                 t0 = float(e.get("t", 0.0))
                 if any(t0 - 60.0 <= r["t"] <= t0 + 0.01 for r in tried):
                     flags.append("moved")
@@ -547,6 +565,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
                 "claims_unseen": [list(c) for c in self.claims_unseen],
                 "place_ev": {key(c): v for c, v in self.place_ev.items()},
                 "filled": [list(c) for c in self.filled], "verifies": self.verifies,
+                "pre_join": [list(c) for c in sorted(self.pre_join)],
                 "gain": [float(a) for a in self.clf.gain], "bias": [float(a) for a in self.clf.bias]}
         if self.clock_at:
             data["clock_at"] = {key(c): v for c, v in self.clock_at.items()}
@@ -583,6 +602,7 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         tr.first_guess = d["first_guess"]
         tr.place_ev = {cell(k): [tuple(e) for e in v] for k, v in d["place_ev"].items()}
         tr.filled = {tuple(c) for c in d["filled"]}
+        tr.pre_join = {tuple(c) for c in d.get("pre_join", [])}
         tr.verifies = d["verifies"]
         tr.clock_at = {cell(k): dict(v) for k, v in d.get("clock_at", {}).items()}
         tr.clf.gain, tr.clf.bias = np.array(d["gain"], np.float32), np.array(d["bias"], np.float32)

@@ -682,9 +682,9 @@ class BoardMixin:
                 self.game.place_tile(g[0], g[1], t_, r_, conf=0.9, strict=False)
                 self._remember(g, lab)
                 self.timeline.append({"t": self.t, "ev": "tile", "x": g[0], "y": g[1], "type": t_, "rot": r_, "bootstrap": True})
-        if len(self.game.board) > 1:
-            self.joined_after = len(self.game.board) - 1   # joined a game in progress: earlier points are unknown
-            self.timeline.append({"t": self.t, "ev": "joined", "tiles": self.joined_after})
+        self.pre_join = set(self.game.board) - {(0, 0)}    # joined a game in progress: these turns were not watched
+        if self.pre_join:
+            self.timeline.append({"t": self.t, "ev": "joined", "tiles": len(self.pre_join)})
         self.last_place_t = self.t
         self.dirty = True
 

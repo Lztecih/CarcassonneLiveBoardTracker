@@ -7,7 +7,8 @@ import { MEEPLE_PATH, tileDefs, luminance } from "./tiles.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const inkOn = (hex) => (luminance(hex) > 0.36 ? "#101317" : "#ffffff");
 
-const FLAG_TAG = { hidden: "tile not readable yet", read_late: "read late", moved: "moved", scored_by_unseen_meeple: "scored by unseen meeple" };
+const FLAG_TAG = { hidden: "tile not readable yet", read_late: "read late", moved: "moved", scored_by_unseen_meeple: "scored by unseen meeple",
+  before_camera: "before the camera" };
 const FLAG_TIP = {
   placer_inferred: "player inferred from the turn order",
   moved: "first laid somewhere else, then moved",
@@ -15,6 +16,7 @@ const FLAG_TIP = {
   scored_by_unseen_meeple: "points scored by a meeple nobody saw",
   hidden: "laid where the camera cannot read it yet",
   open: "turn not closed yet",
+  before_camera: "already on the table when the camera came: the turn was not watched, so a meeple placed and taken back in it is unknown",
 };
 
 export function fmtTime(t) {
@@ -147,7 +149,7 @@ export class MovesPanel {
       const word = m.meeple.feature_type === "field" ? "farmer" : m.meeple.feature_type || "meeple";
       meeple = `${meepleGlyph(mc, { unseen, lying: m.meeple.feature_type === "field" })}<span class="mv-word">${esc(word)}</span>` +
         (unseen ? `<span class="mv-unseen">unseen</span>` : "");
-    } else meeple = `<span class="mv-none">no meeple</span>`;
+    } else meeple = `<span class="mv-none">${flags.includes("before_camera") ? "not watched" : "no meeple"}</span>`;
 
     const tags = flags.filter((f) => FLAG_TAG[f]).map((f) => `<span class="mv-tag t-${f}">${FLAG_TAG[f]}</span>`);
     if (hidden && !flags.includes("hidden")) tags.unshift(`<span class="mv-tag t-hidden">${FLAG_TAG.hidden}</span>`);

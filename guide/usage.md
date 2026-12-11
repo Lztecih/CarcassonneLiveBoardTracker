@@ -60,7 +60,8 @@ In `video` and `camera` modes the server also takes the tracker options of
   the camera cannot read it is a "?" row (and a "?" cell on the board) until it can be
   read. When the board is moved, a separator says how many of the saved tiles were
   confirmed in the new place. Click a row to highlight its cell.
-- `S` (or the button) hides every score and leaves the meeple counts.
+- `S` (or the button) hides every score and leaves the meeple counts. A game joined in
+  progress starts with the scores hidden (see "Joining a game in progress").
 - **Desk** (`D`): the narrator layout with talking points and the event log.
 
 Laid out for a full-screen 16:9 display.
@@ -99,6 +100,26 @@ cloth, or three new tiles within three seconds) it waits instead of accepting.
 
 A tile laid where the camera cannot read it (under a broadcast graphic, at the edge of
 the picture) is counted as a turn with an unknown tile and filled in once it can be read.
+
+### Joining a game in progress
+
+The tool anchors on the start tile and reads whatever else lies on the table when it first
+finds the board. In game J the broadcast came to the table three moves in: the three tiles
+were read at once, all right.
+
+- **The move list** shows those tiles as moves tagged "before the camera" (flag
+  `before_camera`). Who laid each one is worked out from the turn order and from the colour
+  of a meeple standing on it. The order among tiles that were already down is not known, so
+  the player can be wrong for them (right for all three on J).
+- **A meeple still standing** on one of them is found and booked like any other (J move 3).
+- **A meeple placed and taken back** in one of those turns cannot be known, and no claim is
+  assumed for a turn nobody watched. J's first move was such a claim, 4 points: one of its
+  5 misses, and it cannot be fixed.
+- **So the scores are not totals.** The state carries `meta.joined_after` (the number of
+  moves not watched, 0 for a game watched from its start tile). The screen then hides the
+  score numbers and says "no total: joined after 3 moves". `S` brings them back as
+  `+58`, labelled "since move 4", and the card at the end of the game names no winner.
+  `run_video` prints the same note under its final scores.
 
 ### Tiles beyond the play area (`--read-past-roi`)
 
