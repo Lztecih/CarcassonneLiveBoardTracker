@@ -1,11 +1,12 @@
 #!/bin/bash
 # Run the tracker once on every development game (h only when named) and write data/runs/<game>_<TAG>.{json,log}.
 #   scripts/run_dev_games.sh m1            # all six games, one after another (about 80 minutes)
-#   scripts/run_dev_games.sh m1 g e        # only the games named (a b c d e g h i j)
+#   scripts/run_dev_games.sh m1 g e        # only the games named (a b c d e g h i j k)
 #   DET=gate,locate,snap scripts/run_dev_games.sh d1   # same, with the trained per-tile detector switched on
 #   CLOCK=placer scripts/run_dev_games.sh k1   # same, reading the chess clock beside the board
 #   EXTRA="--read-past-roi 1 --meeple-fixes" scripts/run_dev_games.sh x1   # any other option of vision.run_video
-# Games H, I and J (development games since their clean tests) run only when named.
+# Games H, I, J and K (development games since their clean tests) run only when named.
+# K is from other footage: no chess clock in view, so --clock is left out for it.
 # --score-track is each game's rough box round the players' score card (the card is found inside it).
 cd "$(dirname "$0")/.." || exit 1
 TAG=${1:?usage: run_dev_games.sh TAG [games...]}; shift
@@ -42,6 +43,10 @@ for g in $GAMES; do
        $PY -u -m vision.run_video data/footage/wc2026_r/game_j_4fps.mp4 --start 42 --end 1935 --roi 650,0,1800,1010 $P $X \
          --score-track 410,380,685,775 \
          --checkpoints "$(seq_ 100 1461 60),1490,1530" --out data/runs/j_$TAG.json > data/runs/j_$TAG.log 2>&1 ;;
+    k) $PY -u -m vision.run_video data/footage/dm2023/game_k_4fps.mp4 --start 45 --end 2780 --roi 420,80,1530,1027 \
+         --players yellow,blue --seats blue=north,yellow=south ${DET:+--det $DET} ${EXTRA:-} \
+         --score-track 0,440,334,682 \
+         --checkpoints "$(seq_ 100 2641 60),2600,2620,2700" --out data/runs/k_$TAG.json > data/runs/k_$TAG.log 2>&1 ;;
     *) echo "unknown game: $g" >&2 ;;
   esac
 done

@@ -45,6 +45,13 @@ tracker.
   the rules give only if the figure of move 62 is a farmer. The tracker had read both
   moves that way. The account is in [guide/results.md](guide/results.md).
 - No game of this broadcast is left that has not been used.
+- **On another table it is much weaker: 36 of 71.** Game K is a national final streamed
+  by a game club: a white table, the 2014 tile art, a softer picture, no chess clock in
+  view. Its key was made by eye without the tracker and the tracker ran on it once. It
+  read 70 of the 72 tiles and none wrongly, but the whole move is right on 36 of 71: it
+  never saw a yellow meeple (this camera shows them amber) and read half the tiles a
+  minute late, which puts the wrong player on 23 moves. Nothing has been fixed on it yet
+  ([guide/results.md](guide/results.md)).
 
 ## How it works
 
@@ -113,7 +120,8 @@ video and tile art, and the detector and classifier trained first
 
 - Two players, base game, one fixed overhead camera, a plain cloth. All the test games come
   from one broadcast with a blue cloth. On a second table (black cloth) only tile finding
-  was tried.
+  was tried. On a third (white table, game K) the tiles are read but only half the moves
+  come out right.
 - A meeple on a part of a tile the camera never shows cannot be found (the 2 misses on G).
 - A game joined in progress: the tiles already on the table are read, but a meeple placed
   and taken back before the camera came cannot be seen. With `--score-track` the game

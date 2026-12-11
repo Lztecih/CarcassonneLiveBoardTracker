@@ -115,6 +115,46 @@ I and J were each run once as a clean test first: I 69 of 71, J 68 of 71 (below)
   meeples wrong at 1633 s are that farmer, a thief placed one second after the list's
   moment, and a blue knight booked one tile away from where the list (unsure there) has it.
 
+## A game from other footage (K)
+
+Every game above comes from one broadcast. Game K does not: it is a national championship
+final streamed live by a game club (1080p, about 670 kbit/s, so a softer picture). The
+camera is fixed overhead, the table is white, the tiles are the 2014 art, the two players
+have blue and yellow, and there is no chess clock in view. The players' score track is
+shown only as a small picture-in-picture from a second camera.
+
+- **How it was tested.** The keys (final board, 71 turns, the meeples at 2500 s) were made
+  by eye without running any part of the tracker; every placement is accepted by the
+  rules, and the key replayed under the rules gives 81–99, which matches where the
+  players' own markers end (modulo 50, read by eye). The tracker then ran once, with the README's options less
+  `--clock placer` (no clock), plus `--score-track` on the picture-in-picture
+  (`scripts/run_dev_games.sh`, game `k`).
+- **The test run: 36 of 71 whole moves.**
+
+  | | game K |
+  |---|---|
+  | tiles at the end | 70 of 72 read, all 70 right, none wrong |
+  | tile right, turn by turn | 69 of 71 |
+  | player right | 48 of 71 |
+  | meeple decision right | 44 of 71 |
+  | whole moves right | **36 of 71** |
+  | final score read (true) | 23–97 (81–99) |
+  | meeples at 2500 s | 5 of 12 |
+
+- **What went wrong**, as measured on the run afterwards; nothing has been fixed yet:
+  - **No yellow meeple was ever seen** (0 of the 11 that stood on a tile). This camera
+    shows the yellow figures amber: four of them measure L 84–153, a* 127–137, b* 166–190, against the
+    yellow the tracker expects, L 200, a* 110, b* 194. Blue's figures measure where the
+    tracker expects them.
+  - **Tiles were read late**: half of the reads came more than 48 s after the move, 31
+    of them more than a minute after it. The move log then has the turns in the wrong order (33 of 71
+    marked as read late) and the wrong player on 23 moves. Why they are read late on this
+    table has not been traced.
+  - **Two of the last seven tiles were never read**; those seven were laid within 46 s.
+  - **The score track did nothing here**: blue's marker was read, yellow's never, and the
+    check needs both.
+- K is a building game from here on, like I and J after their tests.
+
 What each option does and what it changed, game by game, is in [usage.md](usage.md). The
 rest of this page is the history of how the numbers got here.
 
