@@ -17,6 +17,10 @@ minus the start tile.  That count is evidence in its own right, and is built fro
     tiles read (live, or read late) + `hidden` events (a tile known to be down, unread)
       + clock turns in which no tile was seen (a stretch of one side's clock with no tile)
 
+A `hidden` event the tracker later withdrew (`hidden_withdrawn`: the cell showed bare table
+again - a drawn tile parked on the cloth, a hand) is no evidence and is not counted; the
+output's notes list those cells.
+
 When the run shows the game ended (a `final` timeline event at or before T) the count is
 the whole box, 72 tiles (71 moves), and the output says so; if the clock then implies a
 different number, or ever implies more turns than the box holds, `count_conflict` says
@@ -148,6 +152,7 @@ def gather(run: dict, at: float | None = None) -> dict:
     hidden: dict = {}
     meeples: dict = {}
     sightings: list = []
+    withdrawn: list = []
     for e in tl:
         ev = e["ev"]
         if ev == "tile":
@@ -166,6 +171,11 @@ def gather(run: dict, at: float | None = None) -> dict:
         elif ev == "hidden":
             c = _cell(e)
             hidden[c] = {"cell": c, "t0": e.get("t0", e.get("t_lo", e["t"])), "seen_t": e["t"]}
+        elif ev == "hidden_withdrawn":
+            # the tracker took the hidden move back: its cell showed bare table again (a drawn
+            # tile parked there, a hand, a box) - no evidence of a move
+            if hidden.pop(_cell(e), None) is not None:
+                withdrawn.append(_cell(e))
         elif ev == "meeple":
             c = _cell(e)
             lst = meeples.setdefault(c, [])
@@ -192,7 +202,9 @@ def gather(run: dict, at: float | None = None) -> dict:
     flags = {tuple(m["cell"]): set(m.get("flags", [])) for m in run.get("moves", []) if "cell" in m}
     players = [p["id"] for p in run["final_state"]["players"]]
     seats = {p["id"]: p.get("seat") for p in run["final_state"]["players"]}
-    return {"tiles": tiles, "hidden": hidden, "meeples": meeples, "flags": flags, "players": players,
+    withdrawn = [c for c in withdrawn if c not in hidden]  # (raised again later: it stands)
+    return {"tiles": tiles, "hidden": hidden, "withdrawn": withdrawn, "meeples": meeples, "flags": flags,
+            "players": players,
             "seats": seats, "t_start": t_start, "t_end": t_end, "final": final,
             "start": (start["type"], int(start.get("rot", 0))) if start else (T.START, 0),
             "roi": run.get("roi"), "pitch": (run.get("lattice") or {}).get("pitch"), "timeline": tl,
@@ -847,6 +859,9 @@ def decode(run: dict, clock: dict | None = None, at: float | None = None) -> dic
     turns = best["turns"]
     guard = direct_evidence_guard(run, K, turns, events, undated, segs, best["side_map"])
     notes, _, _ = assign_tiles(K, turns, events, undated, game_over)
+    if K["withdrawn"]:
+        notes.append("hidden moves the tracker withdrew (bare table again), not counted: "
+                     + ", ".join(f"({x}, {y})" for x, y in K["withdrawn"]))
     n_hidden_unread = sum(1 for e in events if e["kind"] == "hidden" and e["type"] is None)
     n_read = sum(1 for e in events if e["type"] is not None and e["kind"] == "tile" and e["source"] == "read")
     n_late = sum(1 for e in events if e["source"] == "read late") + len(undated)

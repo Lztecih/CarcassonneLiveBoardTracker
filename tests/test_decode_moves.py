@@ -395,3 +395,47 @@ def test_tiles_first_seen_in_one_frame_do_not_break_the_search_for_unseen_turns(
     events = [{"first": 42.5, "t": 42.5, "type": "L"}, {"first": 42.5, "t": 42.5, "type": "R"},
               {"first": None, "t": 60.0, "type": "V"}]
     assert orphan_asides({"asides": [(50.0, "V"), (41.0, "U")]}, events) == [(41.0, "U")]
+
+
+def _withdrawn_hidden(run, cell, t0, t_raised, t_withdrawn):
+    """The tracker raises a hidden move at `cell` and takes it back (bare table again)."""
+    run["timeline"] += [{"t": t_raised, "ev": "hidden", "x": cell[0], "y": cell[1], "t0": t0},
+                        {"t": t_withdrawn, "ev": "hidden_withdrawn", "x": cell[0], "y": cell[1]}]
+    run["timeline"].sort(key=lambda e: e["t"])
+    return run
+
+
+def test_withdrawn_hidden_moves_are_no_moves(game):
+    # J 1264-1297 s: drawn tiles parked on the cloth beside the board raised four hidden moves,
+    # all withdrawn; every tile of the box was read.  No move may come from them.
+    t = game[40]["t"]
+    run = make_run(game)
+    for k, cell in enumerate([(40, 40), (41, 40), (-40, -40), (-41, -40)]):
+        _withdrawn_hidden(run, cell, t + 0.5 + k, t + 12 + k, t + 30 + k)
+    res = decode(run)
+    assert len(res["turns"]) == 71 and res["count"]["count_conflict"] is None
+    assert [x["cell"] for x in res["turns"]] == [x["cell"] for x in game]
+    assert all(x["source"] == "read" for x in res["turns"])
+    assert any("withdrew" in n and "(40, 40)" in n for n in res["notes"])
+
+
+def test_withdrawn_hidden_move_then_its_tile_read_live(game):
+    # J (-4,4): a hidden move raised (1207 s), withdrawn (1223 s), the tile read there live at
+    # its own turn (1230 s): a plain read, not a tile with two dates
+    m = game[29]
+    run = _withdrawn_hidden(make_run(game), m["cell"], m["t"] - 20, m["t"] - 10, m["t"] - 5)
+    t = by_n(decode(run, make_clock(game)))[30]
+    assert t["cell"] == m["cell"] and t["source"] == "read" and t["player"] == m["player"]
+
+
+def test_hidden_move_raised_again_after_a_withdrawal_stands(game):
+    m = _unique_fit_turn(game)
+    run = make_run(game, hidden={m["n"]})
+    c = m["cell"]
+    run["timeline"] += [{"t": m["t"] - 30, "ev": "hidden", "x": c[0], "y": c[1], "t0": m["t"] - 40},
+                        {"t": m["t"] - 20, "ev": "hidden_withdrawn", "x": c[0], "y": c[1]}]
+    run["timeline"].sort(key=lambda e: e["t"])
+    res = decode(run, make_clock(game))
+    t = by_n(res)[m["n"]]
+    assert t["cell"] == m["cell"] and t["source"] == "deduced" and len(res["turns"]) == 71
+    assert not any("withdrew" in n for n in res["notes"])
