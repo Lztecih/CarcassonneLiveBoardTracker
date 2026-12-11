@@ -65,7 +65,7 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
             if error:
                 error(msg)
             raise ValueError(msg)
-        cfg.meeple_fixes = True
+        cfg.meeple_fixes = cfg.seam_figure_stays = True
     if getattr(a, "feature_fixes", False):
         cfg.feature_fixes = True
     if getattr(a, "meeple_det_box", False):

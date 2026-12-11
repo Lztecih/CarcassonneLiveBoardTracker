@@ -35,6 +35,11 @@ def orange_disc(colour: str, hues: list) -> bool:
     return colour == "yellow" and bool(vals) and float(np.median(vals)) < ORANGE_BELOW
 
 
+# Two blobs of one colour on neighbouring tiles closer than this on the board (in tiles, each
+# through its own tile's frame) are one figure seen across the seam (_same_meeple, _across_seam).
+SAME_FIGURE = 0.45
+
+
 class MeepleMixin:
     """Part of vision.tracker.GameTracker: works on its state (self.game, self.lat, ...)."""
 
@@ -168,7 +173,7 @@ class MeepleMixin:
             st = self.m_stats.setdefault(key, {"looks": 0, "hits": 0, "since": self.t, "absent": 0})
             if (key[0], key[1]) not in hidden:
                 st["looks"] += 1
-            if key in now:
+            if key in now or (self.cfg.seam_figure_stays and (key[0], key[1]) not in hidden and self._across_seam(key)):
                 st["hits"] += 1
                 st["absent"] = 0
                 self.m_missing.pop(key, None)
@@ -443,9 +448,31 @@ class MeepleMixin:
                 continue
             a = self._board_tiles((x, y), u, v)          # both points on the board, each through its own tile's frame
             b = self._board_tiles(k2[:2], uv[0], uv[1])
-            if np.hypot(a[0] - b[0], a[1] - b[1]) < 0.45:
+            if np.hypot(a[0] - b[0], a[1] - b[1]) < SAME_FIGURE:
                 return k2
         return None
+
+    def _across_seam(self, key: tuple) -> bool:
+        """(seam_figure_stays) Is the engine's meeple `key`, not found on its own tile on this look,
+        found just across a seam instead: a blob of its colour on a neighbouring tile at (almost)
+        the spot of the board where it was last seen - the one-figure test of _same_meeple, from the
+        other side?  A figure lying across the border of two tiles is booked to one or the other as
+        the picture shakes; it has not left the table.  A blob that is an engine meeple of its own
+        explains nothing here."""
+        x, y, colour = key
+        uv = self.m_uv.get(key)
+        if uv is None:
+            return False
+        held = {(mp["x"], mp["y"], mp["player"]) for mp in self.game.meeples}
+        a = self._board_tiles((x, y), uv[0], uv[1])
+        for g, m in self.last_meeples:
+            if m.colour != colour or (g[0], g[1]) == (x, y) or max(abs(g[0] - x), abs(g[1] - y)) > 1 \
+                    or (g[0], g[1], colour) in held:
+                continue
+            b = self._board_tiles((g[0], g[1]), m.u, m.v)
+            if np.hypot(a[0] - b[0], a[1] - b[1]) < SAME_FIGURE:
+                return True
+        return False
 
     def _board_tiles(self, g: tuple, u: float, v: float) -> tuple[float, float]:
         """Point (u, v) of tile g in board coordinates, in tiles (cell g's corner at g), by the

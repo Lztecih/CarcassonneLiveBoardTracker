@@ -106,6 +106,15 @@ class TrackerConfig:
     partial_margin: float = 60.0                         # ... only if the best legal tile beats the second-best legal one by this
     meeple_fixes: bool = False                           # with read_partial: meeples on partly shown and relabelled tiles,
                                                          # and shaded yellow figures (see tracking/meeples.py, meeples.py)
+    seam_figure_stays: bool = False                      # (set by --meeple-fixes) a meeple not found on its tile but whose
+                                                         # colour shows on a neighbouring tile at the same spot of the board
+                                                         # (one figure across a seam, MeepleMixin._same_meeple) is seen, not
+                                                         # missing: no re-attach, no drop.  J 1444 s: a yellow farmer lying
+                                                         # across (-4,-4)/(-4,-3) was re-attached to a road finished 31 s
+                                                         # before and yellow's instant claim on it withdrawn.  Of 18 re-attach
+                                                         # cases in stored runs of 9 games it is the only one with the figure
+                                                         # booked across the seam around then; the pose is no guard: 4 of 4
+                                                         # keyed right re-attachments were of figures read lying (G, H, I)
     final_after: float = 15.0                            # calm seconds after the 72nd tile before final scoring
     assume_instant_claims: bool = True                   # a feature completed unclaimed is taken to be claimed and scored
                                                          # on the spot by the player who completed it (never seen on camera)

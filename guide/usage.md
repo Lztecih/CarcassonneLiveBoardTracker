@@ -200,7 +200,8 @@ board is right either way and the cause was not looked into.
 ### Meeples that were never seen (`--meeple-fixes`, with `--read-partial`)
 
 Four meeples of games G, H and I were never reported at all, and one was reported where
-there is none. The causes were found on the footage, and the option changes four things:
+there is none. The causes were found on the footage, and the option changes four things
+(a fifth, the last below, was added for game J):
 
 - **Each tile is compared with the art of its current label, lined up afresh on every
   look** (`TileClassifier.align`). Before, the shift and the template remembered from the
@@ -218,6 +219,20 @@ there is none. The causes were found on the footage, and the option changes four
   Pale yellow pixels (hue 25 to 38, S over 100, L over 200) within 0.07 tile of a core of
   proper yellow now join the blob. The grown blob must reach yellow's usual 0.05 of a tile
   and hold at least 0.015 of proper yellow.
+- **A figure across a seam has not left the table.** A meeple lying across the border of
+  two tiles is booked to one tile or the other as the picture shakes. When it is not found
+  on its own tile but a blob of its colour lies on a neighbouring tile at the same spot of
+  the board (closer than 0.45 tile, the test that already keeps such a blob from becoming a
+  second meeple), it counts as seen: it is neither missing nor re-attached. Game J, 1444 s:
+  yellow's farmer lying across (-4,-4) and (-4,-3) went unseen on its own tile 31 s after
+  the road on that tile was finished; the tracker took it for that road's thief (a meeple
+  that leaves right after a feature is finished stood on it), withdrew yellow's claim of
+  the road made on the spot, and then booked the figure again as a new farmer on the tile
+  below. The pose would not have told it: of the re-attachments in stored runs that the
+  keys of G, H, I can check, all four right ones were of knights or thieves read "lying".
+  Replayed on all nine games, only J changes (moves 53 and 67 right, 13 of 13 meeples at
+  1490 s); the other eight are the same event for event, their three re-attachments (E
+  334 s and 824 s, H 1404 s, a thief by the key) included.
 
 Whatever the option, a candidate meeple that is let go is now logged as a `meeple_drop`
 event with the reason (`tile unlike its art`, `not seen again`, `a neighbour's meeple`,
