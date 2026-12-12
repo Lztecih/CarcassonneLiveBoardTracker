@@ -229,6 +229,8 @@ class MeepleDetector:
         self.given = {c for c in self.colours if c in (lab or {})}   # colours measured on this footage
         self.table_lab: np.ndarray | None = None          # table colour (set by the tracker) - never part of a meeple
         self.near: list = []                              # last detect(): blobs refused only for being a little small
+        self.faint: list = []                             # last detect(): (cell, colour, u, v) of blobs of a colour too
+                                                          # small to be a figure (0.02 tile up to the minimum)
 
     def cloth_coloured(self, colour: str, table_lab: np.ndarray | None) -> bool:
         """Does the table cloth look at least as much like this meeple colour as the meeple
@@ -325,18 +327,10 @@ class MeepleDetector:
         d2 = W_L * (lab_img[..., 0] - p[0]) ** 2 + (lab_img[..., 1] - p[1]) ** 2 + (lab_img[..., 2] - p[2]) ** 2
         return (d2 < TOLERANCE[colour] ** 2).astype(np.uint8)
 
-    def detect(self, board_bgr: np.ndarray, lat: Lattice, cells: dict[tuple[int, int], tuple[float, float]],
-               differs: dict[tuple[int, int], np.ndarray] | None = None) -> list[Meeple]:
-        """cells: lattice cell -> (dx, dy) fine offset of that tile in board pixels (0,0 if unknown),
-        or a TileBox: the tile where the tile detector found it (meeple_det_box, see tile_frame).
-
-        differs: optional per-cell boolean image (any size, covering exactly the tile)
-        marking where the camera does NOT look like the tile's own artwork.  A meeple
-        is by definition something that is not part of the print, so this removes
-        look-alike art (monastery walls for yellow, shields for blue, roofs for red).
-        """
-        if not cells:
-            return []
+    def _prepare(self, board_bgr: np.ndarray, lat: Lattice, cells: dict, differs: dict | None):
+        """The part of the board the cells cover, as Lab and HSV, with the `differs` gate, the
+        (slightly grown) tile cells and the pixels that are on a tile and not table, plus its
+        offset in the board frame: (lab, hsv, gate, on_board, keep_all, x0, y0)."""
         p = lat.pitch
         ii = [c[0] for c in cells]
         jj = [c[1] for c in cells]
@@ -394,9 +388,24 @@ class MeepleDetector:
         keep_all = on_board.astype(bool)
         if self.table_lab is not None:
             keep_all &= ~table_like(lab, self.table_lab)
+        return lab, hsv, gate, on_board, keep_all, x0, y0
+
+    def detect(self, board_bgr: np.ndarray, lat: Lattice, cells: dict[tuple[int, int], tuple[float, float]],
+               differs: dict[tuple[int, int], np.ndarray] | None = None) -> list[Meeple]:
+        """cells: lattice cell -> (dx, dy) fine offset of that tile in board pixels (0,0 if unknown),
+        or a TileBox: the tile where the tile detector found it (meeple_det_box, see tile_frame).
+
+        differs: optional per-cell boolean image (any size, covering exactly the tile)
+        marking where the camera does NOT look like the tile's own artwork.  A meeple
+        is by definition something that is not part of the print, so this removes
+        look-alike art (monastery walls for yellow, shields for blue, roofs for red).
+        """
+        self.near, self.faint, self.cut = [], [], []
+        if not cells:
+            return []
+        p = lat.pitch
+        lab, hsv, gate, on_board, keep_all, x0, y0 = self._prepare(board_bgr, lat, cells, differs)
         out: list[Meeple] = []
-        self.near = []
-        self.cut = []
         tile_area = p * p
         frame = (lat, cells, x0, y0, keep_all, on_board, hsv)
         # (cut_outside) only a colour the cloth itself passes for has its blobs judged by where they lie
@@ -408,12 +417,15 @@ class MeepleDetector:
             kept = len(out)
             for k in range(1, n):
                 area = st[k, cv2.CC_STAT_AREA] / tile_area
-                if 0.02 <= area < 0.035:                  # statistics only: how many blobs a lower minimum would admit
+                if 0.02 <= area < (0.05 if colour == "yellow" else 0.035):   # too small to be a figure
                     bw_, bh_ = st[k, cv2.CC_STAT_WIDTH], st[k, cv2.CC_STAT_HEIGHT]
                     if max(bw_, bh_) <= 0.62 * p and min(bw_, bh_) >= 0.12 * p:
-                        c_ = self._owner(cen[k][0] + x0, cen[k][1] + y0, lat, cells)
+                        cx_, cy_ = cen[k][0] + x0, cen[k][1] + y0
+                        c_ = self._owner(cx_, cy_, lat, cells)
                         if c_ is not None:
-                            self.near.append((c_, colour, float(area)))
+                            if area < 0.035:              # statistics only: how many blobs a lower minimum would admit
+                                self.near.append((c_, colour, float(area)))
+                            self.faint.append((c_, colour, *self._spot(cx_, cy_, lat, cells[c_], c_)))
                 if not 0.035 <= area <= 0.30:            # a meeple covers roughly 5-15 % of a tile
                     continue
                 if colour == "yellow" and area < 0.05:    # the yellow mask is generous; small blobs are print
@@ -423,6 +435,78 @@ class MeepleDetector:
                     out.append(m)
             if colour == "yellow" and self.meeple_fixes:
                 out += self._shaded(raw, hsv, lab[..., 0], gate, mask, out[kept:], frame)
+        return out
+
+    def unexplained(self, board_bgr: np.ndarray, lat: Lattice, cells: dict, differs: dict | None = None,
+                    explain=None) -> list:
+        """(learn_colours) Blobs of figure size and shape on these tiles that differ from the art,
+        are not table, touch no figure-sized blob of a colour in `explain` (default: every player's;
+        nor its fringe: the rest of a figure that colour explains; specks of a colour explain
+        nothing) and lie well inside their tile:
+        [(cell, u, v, area, Lab)], the Lab the median of the blob's core, of its more coloured half
+        when it is coloured (the lit side, not the shading or the shadow it throws)."""
+        if not cells:
+            return []
+        p = lat.pitch
+        lab, hsv, gate, on_board, keep_all, x0, y0 = self._prepare(board_bgr, lat, cells, differs)
+        known = np.zeros(lab.shape[:2], np.uint8)
+        for colour in self.colours if explain is None else explain:
+            n, lbl, st, _ = cv2.connectedComponentsWithStats(_clean(self._mask(lab, colour, hsv) & on_board, gate),
+                                                             connectivity=8)
+            small = 0.05 if colour == "yellow" else 0.035      # as detect's minimum
+            big = np.flatnonzero(st[:, cv2.CC_STAT_AREA] >= small * p * p)
+            known |= np.isin(lbl, big[big > 0]).astype(np.uint8)
+        r = max(1, int(round(0.08 * p)))
+        near_known = cv2.dilate(known, np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
+        mask = _clean((keep_all & ~known.astype(bool)).astype(np.uint8), gate)
+        n, lbl, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        out = []
+        for k in range(1, n):
+            area = st[k, cv2.CC_STAT_AREA] / (p * p)
+            bw, bh = st[k, cv2.CC_STAT_WIDTH], st[k, cv2.CC_STAT_HEIGHT]
+            if not 0.035 <= area <= 0.2 or max(bw, bh) > 0.62 * p or min(bw, bh) < 0.16 * p:
+                continue
+            blob = lbl == k
+            if (blob & near_known).any():
+                continue
+            cx, cy = cen[k][0] + x0, cen[k][1] + y0
+            c = self._owner(cx, cy, lat, cells)
+            if c is None:
+                continue
+            u, v = self._spot(cx, cy, lat, cells[c], c)
+            if not (0.1 <= u <= 0.9 and 0.1 <= v <= 0.9):
+                continue                                  # at a seam or an edge: an arm, a misfit, another tile
+            px = lab[cv2.erode(blob.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)]
+            if len(px) < 20:
+                continue
+            chroma = np.hypot(px[:, 1] - 128.0, px[:, 2] - 128.0)
+            if np.median(chroma) >= 12.0:
+                px = px[chroma >= np.median(chroma)]
+            out.append((c, u, v, float(area), np.median(px, axis=0)))
+        return out
+
+    def set_colour(self, colour: str, lab) -> None:
+        """Test `colour` by its distance to `lab` from now on, as a colour given for the footage."""
+        self.lab[colour] = np.asarray(lab, np.float32)
+        self.given.add(colour)
+
+    def share(self, board_bgr: np.ndarray, lat: Lattice, cells: dict, lab, tolerance: float) -> dict:
+        """(learn_colours) Per tile: the share of its square within `tolerance` of colour `lab`
+        (the colour test's distance, art or not)."""
+        if not cells:
+            return {}
+        img, _, _, on_board, _, x0, y0 = self._prepare(board_bgr, lat, cells, None)
+        p = np.asarray(lab, np.float32)
+        d2 = W_L * (img[..., 0] - p[0]) ** 2 + (img[..., 1] - p[1]) ** 2 + (img[..., 2] - p[2]) ** 2
+        hit = (d2 < tolerance ** 2) & on_board.astype(bool)
+        out = {}
+        for (i, j) in cells:
+            x, y = lat.cell_xy(i, j)
+            xa, ya = max(int(x) - x0, 0), max(int(y) - y0, 0)
+            xb, yb = int(x + lat.pitch) - x0, int(y + lat.pitch) - y0
+            sq = hit[ya:yb, xa:xb]
+            if sq.size:
+                out[(i, j)] = float(sq.mean())
         return out
 
     def _figure(self, lbl: np.ndarray, st: np.ndarray, cen: np.ndarray, k: int, colour: str, area: float,
@@ -505,6 +589,15 @@ class MeepleDetector:
             if m is not None:
                 out.append(m)
         return out
+
+    @staticmethod
+    def _spot(cx: float, cy: float, lat: Lattice, off, cell: tuple) -> tuple[float, float]:
+        """Board-frame point (cx, cy) as (u, v) of tile `cell`, measured where it lies (`off`: a
+        TileBox or a (dx, dy) offset, as in detect's cells); not clipped to the tile."""
+        if isinstance(off, TileBox):
+            return tuple(float(x) for x in to_tile(cx, cy, tile_frame(lat, cell, off), lat.pitch))
+        tx, ty = lat.cell_xy(*cell)
+        return float((cx - tx - off[0]) / lat.pitch), float((cy - ty - off[1]) / lat.pitch)
 
     @staticmethod
     def _owner(cx: float, cy: float, lat: Lattice, cells) -> tuple[int, int] | None:

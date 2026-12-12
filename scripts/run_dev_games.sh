@@ -46,7 +46,7 @@ for g in $GAMES; do
          --checkpoints "$(seq_ 100 1461 60),1490,1530" --out data/runs/j_$TAG.json > data/runs/j_$TAG.log 2>&1 ;;
     k) $PY -u -m vision.run_video data/footage/dm2023/game_k_4fps.mp4 --start 45 --end 2780 --roi 420,80,1530,1027 \
          --players yellow,blue --seats blue=north,yellow=south ${DET:+--det $DET} ${EXTRA:-} \
-         --score-track 0,440,334,682 --figure-colour yellow=143,127,186 \
+         --score-track 0,440,334,682 \
          --checkpoints "$(seq_ 100 2641 60),2600,2620,2700" --out data/runs/k_$TAG.json > data/runs/k_$TAG.log 2>&1 ;;
     *) echo "unknown game: $g" >&2 ;;
   esac

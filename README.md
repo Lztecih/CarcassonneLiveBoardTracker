@@ -51,11 +51,16 @@ tracker.
   read 70 of the 72 tiles and none wrongly, but the whole move was right on 36 of 71: it
   never saw a yellow meeple (this camera shows them amber) and read half the tiles a
   minute late, which put the wrong player on 23 moves. Four fixes since (the figures'
-  colour given for the footage, shadows on a white table, the tile detector trained on
-  wider synthetic boards, a figure on the seam of its player's newest tile) bring K to 65
-  of 71, on a game they were made on. The broadcast's games keep every move; B and E
-  each lose one meeple at the end (2 and 1 points)
-  ([guide/results.md](guide/results.md)).
+  colour measured on the footage, shadows on a white table, the tile detector trained on
+  wider synthetic boards, a figure on the seam of its player's newest tile) bring K to 63
+  of 71 (65 with the colour given by hand), on a game they were made on. The broadcast's
+  games keep every move, and B and E, which had each lost a meeple the picture barely
+  shows, read their true final scores again ([guide/results.md](guide/results.md)).
+- **Figure colours other than the broadcast's** are learned from the footage: a colour
+  that finds none of its player's figures takes the colour of steady blobs on their newest
+  tiles that differ from the tile art. Tried on copies of K recoloured by hand, not on
+  filmed games: red is learned, green passes as it is, black is found but the blue
+  figures' shading is read as black too.
 
 ## How it works
 
@@ -124,8 +129,12 @@ video and tile art, and the detector and classifier trained first
 
 - Two players, base game, one fixed overhead camera, a plain cloth. All the test games come
   from one broadcast with a blue cloth. On a second table (black cloth) only tile finding
-  was tried. On a third (white table, game K) the first run got half the moves right; 65 of
+  was tried. On a third (white table, game K) the first run got half the moves right; 63 of
   71 after fixes made on that game.
+- Figure colours other than yellow and blue were tried only on recoloured copies of K, not
+  on filmed games. Black is the weak one there: the blue figures' shading passes as black.
+  A colour learned from the footage comes only after two of its figures stand well inside
+  a tile; figures put down before then may be booked late.
 - A meeple on a part of a tile the camera never shows cannot be found (the 2 misses on G).
 - A game joined in progress: the tiles already on the table are read, but a meeple placed
   and taken back before the camera came cannot be seen. With `--score-track` the game
@@ -168,7 +177,7 @@ video and tile art, and the detector and classifier trained first
 | [guide/moves.md](guide/moves.md) | The whole-game move decoder and the chess clock |
 | [guide/code.md](guide/code.md) | Where things are in the code, and the local data folders |
 
-Tests: `.venv/bin/python -m pytest tests -q` (384 tests).
+Tests: `.venv/bin/python -m pytest tests -q` (404 tests).
 
 ## Credits
 

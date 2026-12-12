@@ -234,6 +234,7 @@ class ScoreTrack:
         self.roi = roi
         self.colours = list(colours)
         self._md = MeepleDetector(self.colours, lab=lab)   # lab: the figures' colours on this footage, if given
+        self.set_colour = self._md.set_colour              # a colour learned later (TrackerConfig.learn_colours)
         self.H: np.ndarray | None = None          # unit -> frame
         self._since = 0
         self._hist: dict = {}                      # colour -> recent (u, v, pose, length/width) at one spot

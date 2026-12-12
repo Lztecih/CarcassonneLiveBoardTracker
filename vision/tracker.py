@@ -31,6 +31,7 @@ import numpy as np
 from carcassonne.engine import Game
 
 from .classify import S, TileClassifier
+from .figure_colour import ColourLearner
 from .grid import Lattice
 from .meeples import MeepleDetector, tile_frame, tile_square
 from .jsonio import load_json
@@ -119,6 +120,14 @@ class TrackerConfig:
                                                          # cases in stored runs of 9 games it is the only one with the figure
                                                          # booked across the seam around then; the pose is no guard: 4 of 4
                                                          # keyed right re-attachments were of figures read lying (G, H, I)
+    learn_colours: bool = False                          # (set by --meeple-fixes) a player whose colour finds none of their
+                                                         # figures gets the colour of the unexplained figures on their newest
+                                                         # tiles (vision.figure_colour): K's amber yellow, untested colours
+    unseen_not_gone: bool = False                        # (set by --meeple-fixes) a meeple is neither seen nor missing where
+                                                         # the picture does not show all of its spot, is seen while a blob of
+                                                         # its colour too small for a figure lies there (_spot_hidden,
+                                                         # _faint_at), and is never put on a feature completed well before it
+                                                         # was first seen (_reattach): B, E
     seam_figure_new: bool = False                        # (set by --meeple-fixes) a new figure read on a neighbour of its
                                                          # player's newest tile, just outside it, is on that tile
                                                          # (MeepleMixin._onto_newest): J 1183 s, K's knight on move 7
@@ -265,6 +274,10 @@ class GameTracker(TurnMixin, BoardMixin, RelocateMixin, TileMixin, MeepleMixin):
         self.resyncs = 0
         self.final_watch: dict | None = None             # a final that may still be withdrawn
         self.m_born: dict = {}                           # meeple key -> (time, turn) it was put on the board
+        self.m_first: dict = {}                          # meeple key -> time it was first seen
+        self._shown: dict = {}                           # (meeple_fixes) the part of a partly shown tile in view, per look
+        self._res: dict = {}                             # (learn_colours) each tile's distance to its art, per look
+        self.learner = ColourLearner()                   # (learn_colours) samples of figure colours not known yet
         self.m_stats: dict = {}                          # meeple key -> clear looks / sightings / clean-art looks
         self.near_blobs: dict = {}                       # (x, y, colour) -> looks / area sum / first, last time
         self.m_areas: dict = {}                          # colour -> blob areas of meeples the engine holds

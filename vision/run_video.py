@@ -77,7 +77,8 @@ def build_config(a, source: str | None = None, error=None) -> TrackerConfig:
             if error:
                 error(msg)
             raise ValueError(msg)
-        cfg.meeple_fixes = cfg.seam_figure_stays = cfg.seam_figure_new = True
+        cfg.meeple_fixes = cfg.seam_figure_stays = cfg.seam_figure_new = cfg.unseen_not_gone = True
+        cfg.learn_colours = True
     if getattr(a, "feature_fixes", False):
         cfg.feature_fixes = True
     if getattr(a, "meeple_det_box", False):
@@ -122,7 +123,10 @@ def add_args(ap: argparse.ArgumentParser) -> None:
                          "from its visible part if at least this share shows (0 = off; try 0.4)")
     ap.add_argument("--meeple-fixes", action="store_true",
                     help="with --read-partial: look for meeples on the visible part of partly shown tiles, "
-                         "against the current label's art, and take in the shaded parts of yellow figures")
+                         "against the current label's art, and take in the shaded parts of yellow figures; "
+                         "a figure on its player's newest tile's seam, one the picture does not show in full or "
+                         "shows faint is kept; a colour that finds none of its player's figures is measured "
+                         "on the footage (see guide/usage.md)")
     ap.add_argument("--feature-fixes", action="store_true",
                     help="which feature a meeple claims: never one that already holds a meeple, and a pose "
                          "that could not be read when the feature was decided is read later")

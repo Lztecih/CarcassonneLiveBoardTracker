@@ -11,7 +11,8 @@ from .. import turn_order
 from ..classify import PAD, S
 from ..features import claim
 from ..grid import Lattice
-from ..meeples import TileBox, from_tile, lab_hue, tile_frame
+from ..figure_colour import AFTER_TILES, STRONG
+from ..meeples import TOLERANCE, TileBox, from_tile, lab_hue, tile_frame
 from ..templates import TILES
 
 
@@ -48,6 +49,20 @@ SAME_FIGURE = 0.45
 # kept at least SEAM_IN inside the tile.  A figure first seen on that neighbour more than
 # SEAM_SLACK seconds before the tile was placed is an older figure, left where it is.
 SEAM_NEAR, SEAM_IN, SEAM_SLACK = 0.2, 0.05, 30.0
+# (unseen_not_gone) A blob of a meeple's colour too small to count as a figure (MeepleDetector.faint)
+# this close to where the meeple stood (in tiles, on the board) means it is still there, seen faint;
+# a meeple standing this close to a seam (in tiles: half a figure) reaches over onto the tile beyond.
+FAINT_NEAR, SEAM_REACH = 0.3, 0.2
+# A figure first seen this long (s) after a feature on its tile was completed came after that completion,
+# which returns the figures on it at once: it is not one of them (_reattach).
+STOOD_AFTER = 15.0
+
+
+def _spot_window(n: int, uv: tuple) -> tuple:
+    """The patch of an n x n tile image around a meeple's spot (u, v): an eighth of a tile each way."""
+    cx, cy = int(np.clip(uv[0] * n, 0, n - 1)), int(np.clip(uv[1] * n, 0, n - 1))
+    r = max(2, n // 8)
+    return slice(max(cy - r, 0), cy + r + 1), slice(max(cx - r, 0), cx + r + 1)
 
 
 class MeepleMixin:
@@ -63,6 +78,8 @@ class MeepleMixin:
         self._recent_set = self._recent()               # tiles of the last few turns: a meeple there is expected
         px = lat.pitch / S
         cells, differs, hidden = {}, {}, set()
+        self._shown = {}                                   # (meeple_fixes) the part of a partly shown tile in view
+        self._res = {}                                     # (learn_colours) each tile's distance to its art, this look
         unlike = {}                                        # set aside only for looking unlike their art (logging)
         if cfg.meeple_det_box:
             self._det_boxes(lat)
@@ -88,7 +105,11 @@ class MeepleMixin:
                 self.m_frames[g] = self.dbox_med[g]       # the camera reading the box was cut by
             res = self.clf.residual(crop, inf["cand"], sh, tpl=tpl)
             d = res > 20
+            if cfg.learn_colours:
+                self._res[g] = res
             seen = self._seen_part(lat, g, sh) if part else None
+            if seen is not None:
+                self._shown[g] = seen
             # a tile under a hand disagrees STRONGLY with its artwork over a large part of
             # its face; print-vs-camera differences are mild, a meeple is small
             if self._blocked(lat, g, grow=0.3):
@@ -106,6 +127,8 @@ class MeepleMixin:
         have_now = {(mp["x"], mp["y"], mp["player"]) for mp in game.meeples}
         found = self.det.detect(board, lat, cells, differs)
         self.last_meeples = [(m.cell, m) for m in found]
+        if cfg.learn_colours:
+            self._learn_colours(board, lat, cells)
         for c_, colour_, area_ in self.det.near:           # statistics: blobs a lower size minimum would admit
             nb = self.near_blobs.setdefault((c_[0], c_[1], colour_), {"n": 0, "area": 0.0, "t0": self.t, "t1": self.t})
             nb["n"] += 1
@@ -194,6 +217,14 @@ class MeepleMixin:
                 continue
             if (key[0], key[1]) in hidden:
                 continue                                   # cannot see that tile right now
+            if cfg.unseen_not_gone:
+                if self._spot_hidden(key, hidden):
+                    continue                               # nor the whole of its spot: neither seen nor missing
+                if self._faint_at(key):
+                    st["hits"] += 1                        # seen, faint: still there
+                    st["absent"] = 0
+                    self.m_missing.pop(key, None)
+                    continue
             # positive absence: the spot shows the tile's own art, clearly, for a while
             clean = self._clean_spot(key, differs)
             st["absent"] = st["absent"] + 1 if clean else 0
@@ -374,10 +405,10 @@ class MeepleMixin:
         a trace.  The detector is run on those tiles alone, its blobs only noted."""
         if not unlike:
             return
-        near = self.det.near                               # keep the statistics of the real pass
+        near, faint = self.det.near, self.det.faint        # keep the real pass's statistics and faint blobs
         blobs = self.det.detect(board, lat, {g: o for g, (o, _) in unlike.items()},
                                 {g: d for g, (_, d) in unlike.items()})
-        self.det.near = near
+        self.det.near, self.det.faint = near, faint
         for m in blobs:
             self._note_drop((m.cell[0], m.cell[1], m.colour), "tile unlike its art")
 
@@ -411,11 +442,42 @@ class MeepleMixin:
         uv = self.m_uv.get(key)
         if d is None or uv is None:
             return None
-        n = d.shape[0]
-        cx, cy = int(np.clip(uv[0] * n, 0, n - 1)), int(np.clip(uv[1] * n, 0, n - 1))
-        r = max(2, n // 8)
-        patch = d[max(cy - r, 0):cy + r + 1, max(cx - r, 0):cx + r + 1]
-        return bool(patch.mean() < 0.15)
+        return bool(d[_spot_window(d.shape[0], uv)].mean() < 0.15)
+
+    def _spot_hidden(self, key: tuple, hidden: set) -> bool:
+        """(unseen_not_gone) Does this look not show the whole of the spot the meeple stood on:
+        a tile cut by the edge of the picture or under a graphic (hidden pixels never differ from
+        the art, so the spot looks bare), or a seam the meeple reaches over onto a tile set aside on
+        this look (an arm over it, a tile unlike its art; the detector looks only at the tiles kept,
+        so all it sees of the figure is the sliver on this side)?  A meeple there is neither seen
+        nor missing.  B 1896-1917 s: yellow's knight on the seam of (1,14) and (0,14), at the
+        bottom edge of the picture, (0,14) set aside on most looks - after two turns unseen the
+        knight was put on the road its tile had completed, and taken off with it."""
+        uv = self.m_uv.get(key)
+        if uv is None:
+            return False
+        g = (key[0], key[1])
+        shown = self._shown.get(g)
+        if shown is not None and shown[_spot_window(shown.shape[0], uv)].mean() < 0.5:
+            return True
+        u, v = uv
+        return any(near < SEAM_REACH and (g[0] + di, g[1] + dj) in hidden
+                   for (di, dj), near in (((-1, 0), u), ((1, 0), 1 - u), ((0, -1), v), ((0, 1), 1 - v)))
+
+    def _faint_at(self, key: tuple) -> bool:
+        """(unseen_not_gone) Is a blob of the meeple's colour, too small to be a figure, lying
+        where it stood (on its tile or across a seam)?  E 996-1020 s: yellow's farmer, seen at
+        0.024 of a tile for a minute, was struck off as gone and the final lost its points."""
+        uv = self.m_uv.get(key)
+        if uv is None:
+            return False
+        a = self._board_tiles(key[:2], *uv)
+        for c, colour, u, v in self.det.faint:
+            if colour == key[2] and max(abs(c[0] - key[0]), abs(c[1] - key[1])) <= 1:
+                b = self._board_tiles(c, u, v)
+                if np.hypot(a[0] - b[0], a[1] - b[1]) < FAINT_NEAR:
+                    return True
+        return False
 
     def _drop_meeple(self, key: tuple, why: str) -> None:
         ft = next((self.game.nodes[mp["nid"]]["type"] for mp in self.game.meeples
@@ -487,6 +549,38 @@ class MeepleMixin:
             if np.hypot(a[0] - b[0], a[1] - b[1]) < SAME_FIGURE:
                 return True
         return False
+
+    def _learn_colours(self, board: np.ndarray, lat: Lattice, cells: dict) -> None:
+        """(learn_colours) While a player's colour has found none of their figures, steady blobs on
+        every player's newest tile that differ strongly from its art and that the colours which work
+        do not explain are sampled, and two of the player's that agree, on a colour no other
+        player's sample shows, become the colour they are tested with (vision.figure_colour).  A
+        colour that found none explains nothing: K's amber figures pass the built-in yellow in
+        part, and that part is refused as an orange disc."""
+        need = [p for p in self.cfg.players if p not in self.det.given and not any(k[2] == p for k in self.m_born)]
+        if not need:
+            return
+        works = [p for p in self.cfg.players if p not in need]
+        for p, g in self._newest_of().items():
+            if g in cells and g in self._res:
+                strong = (self._res[g] > STRONG) & self._shown.get(g, True)
+                self.learner.look(p, g, [b[1:] for b in self.det.unexplained(board, lat, {g: cells[g]}, {g: strong}, works)
+                                         if b[0] == g])
+        laid = {}
+        for g, t in self.game.board.items():
+            if g != (0, 0) and t.get("player") is not None:
+                laid[t["player"]] = laid.get(t["player"], 0) + 1
+        for p in need:
+            if laid.get(p, 0) < AFTER_TILES:
+                continue
+            lab = self.learner.learn(p, self.det.lab, TOLERANCE,
+                                     lambda c: self.det.share(board, lat, cells, c, TOLERANCE[p]))
+            if lab is not None:
+                self.det.set_colour(p, lab)
+                if self.track_reader is not None:
+                    self.track_reader.set_colour(p, lab)
+                self.timeline.append({"t": self.t, "ev": "figure_colour", "player": p,
+                                      "lab": [round(float(x), 1) for x in lab]})
 
     def _newest_of(self) -> dict:
         """Each player's newest tile on the board, while it is one of the recent tiles."""
@@ -684,6 +778,7 @@ class MeepleMixin:
             game.place_meeple(x, y, colour, feature=fid, strict=False)
         self._restore_stats(key, q)
         self.m_born.setdefault(key, (self.t, game.turn_no))
+        self.m_first.setdefault(key, q.get("t0", self.t))
         if (x, y) == game.last_cell and game.phase == "meeple" and self.commit_at is None:
             self.commit_at = self.t + self.cfg.commit_after_meeple   # a meeple on the newest tile: the move is over
         fp = q["pts"][-1] if q.get("pts") else np.zeros((0, 2), np.float32)
@@ -1008,6 +1103,10 @@ class MeepleMixin:
             tc = max(when.get(c, 0.0) for c in cells)
             # completed after the meeple was put down, and just before it vanished
             if tc < placed_t or not (-20.0 <= miss["t"] - tc <= 60.0):
+                continue
+            # (unseen_not_gone) not when it was first seen standing well after that completion: B 1917 s,
+            # yellow's knight (first seen 1895 s, to the end) put on the road its tile closed at 1873 s
+            if self.cfg.unseen_not_gone and self.m_first.get(key, -1e9) > tc + STOOD_AFTER:
                 continue
             share = 0.0
             if foot is not None and foot["pts"] is not None:

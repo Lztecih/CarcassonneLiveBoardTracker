@@ -12,8 +12,10 @@ In `video` and `camera` modes the server also takes the tracker options of
   moves first is worked out from the first meeples placed.
 - `--figure-colour PLAYER=L,a,b` the colour of one player's figures on this footage (OpenCV
   8-bit Lab), where another camera or another copy of the game shows them otherwise than the
-  built-in colours: `yellow=143,127,186` on game K. `python -m vision.meeples VIDEO --at
-  SECONDS --xy X,Y` prints it for a figure in a frame (see "Another camera").
+  built-in colours: `yellow=143,127,186` on game K. Not needed as a rule: with `--meeple-fixes`
+  a colour that finds none of its player's figures is measured on the footage (K: 147,127,189
+  at 222 s), but figures put down before then are booked late. `python -m vision.meeples VIDEO
+  --at SECONDS --xy X,Y` prints it for a figure in a frame (see "Another camera").
 - `--roi` the play area in camera pixels (`x0,y0,x1,y1`). Keep score boards, tile stacks
   and boxes outside it, and stop it short of anything a broadcast lays over the picture
   (bars, banners, panels). A tile under a graphic outside the play area is read from the
@@ -338,7 +340,8 @@ board is right either way and the cause was not looked into.
 
 Four meeples of games G, H and I were never reported at all, and one was reported where
 there is none. The causes were found on the footage, and the option changes four things
-(a fifth was added for game J and a sixth, the last below, for game K):
+(a fifth was added for game J, a sixth for game K, and the last two below for figures the picture
+barely shows and for figure colours other than the broadcast's):
 
 - **Each tile is compared with the art of its current label, lined up afresh on every
   look** (`TileClassifier.align`). Before, the shift and the template remembered from the
@@ -383,6 +386,36 @@ there is none. The causes were found on the footage, and the option changes four
   knight at the east edge of yellow's newest tile was first big enough to count after blue
   had laid the next tile, read at u 0.09 of the tile beside it and given to yellow's turn
   before.
+- **A figure the picture does not show in full is not gone.** A meeple whose spot this look
+  does not show all of is neither seen nor missing: on a tile cut by the edge of the picture
+  or under a graphic, where the spot's part is hidden (a hidden pixel never differs from the
+  art, so the spot looked bare), or within 0.2 tile of a seam with a tile set aside on this
+  look (an arm over it, a tile unlike its art: the detector then sees only the sliver of the
+  figure on this side). A blob of its colour too small to count as a figure (0.02 of a tile
+  up to the minimum) within 0.3 tile of its spot is a sighting. And a meeple first seen more
+  than 15 s after a feature on its tile was completed is never re-attached to that feature: a
+  completion returns the figures on it at once (`MeepleMixin._spot_hidden`, `_faint_at`,
+  `_reattach`). Game E, 996–1020 s: yellow's farmer, seen at 0.024 of a tile for a minute,
+  was struck off as gone (final 90–101, true 91–101). Game B, 1896–1917 s: yellow's knight
+  stands on the seam of (1,14) and (0,14) at the picture's bottom edge, (0,14) set aside on
+  most looks; unseen for two turns, it was put on the road its tile had closed at 1873 s,
+  22 s before it was first seen, and taken off with it (final 97–83, true 99–83).
+- **Each player's figure colour is measured on the footage** (`vision.figure_colour`). The
+  built-in colours were measured on the broadcast; another camera or copy of the game shows
+  them otherwise (game K's yellow is amber), and red, green, black and pink were never
+  measured on any footage. A player puts a figure only on the tile they have just laid, so
+  each player's newest tile is watched for blobs of figure size, well inside the tile, that
+  differ strongly from its art (residual over 45: K's amber figure differs by 61, print the
+  camera shows otherwise than the reference art mostly by 6–34) and that no working colour
+  explains. One that stays put for 8 of 12 looks is a sample. A player whose colour has found
+  none of their figures, once they have laid four tiles, gets the colour of two of their
+  samples on tiles not side by side that agree (within 15), if it is vivid or dark like a
+  figure, clear of every colour the players are tested with, on a figure's share of at most a
+  couple of the other tiles, and in no sample on another player's tiles (what is left
+  there is print: K's olive of shaded grass shows on both players' tiles). It is then tested
+  by its distance like a colour given with `--figure-colour`. A colour that found figures is
+  kept: measured off them, the colour was mostly grass (game E, final 63–101 instead of
+  91–101).
 
 Whatever the option, a candidate meeple that is let go is now logged as a `meeple_drop`
 event with the reason (`tile unlike its art`, `not seen again`, `a neighbour's meeple`,
@@ -844,10 +877,11 @@ Game K (see [results.md](results.md)) was filmed by another camera: a white tabl
 art, a low-bitrate stream. Run once as it was, the tracker got 36 of 71 whole moves. Four things
 were wrong, each measured on the run and its frames; replayed with all four fixes, the broadcast's
 games keep every whole move (G, H, I, J: 282 of 284) and the final scores of A, C, D, G, H, I, J.
-Two lose one meeple at the end, each a figure the picture barely shows, which the old detector
+Two lost one meeple at the end, each a figure the picture barely shows, which the old detector
 had kept by the luck of when it was looked at: B, a yellow knight under the broadcast's bottom
 bar (final 97–83, was 99–83, true 99–83), and E, a yellow farmer seen faint for a minute and
-struck off (90–101, was 91–101). G gains one (14 of 14 meeples at 1803 s, was 13).
+struck off (90–101, was 91–101). Both are kept since by the rule for figures the picture does
+not show in full (see `--meeple-fixes`). G gains one (14 of 14 meeples at 1803 s, was 13).
 
 - **The yellow figures are another colour** (`--figure-colour`). The built-in yellow test was set
   on the broadcast (hue 19–34.5, saturation over 145, lightness over 165); K's yellow figures
@@ -857,7 +891,17 @@ struck off (90–101, was 91–101). G gains one (14 of 14 meeples at 1803 s, wa
   the figures' pixels and 0.09 % of the print of the 66 tiles without a yellow figure. The rule
   that refuses drawn orange discs (`--refuse-orange-figures`) is kept relative to yellow's own
   hue: 6 below it (the broadcast: 31 → under 25, as before; K: 25 → under 19). The colour is
-  measured with `python -m vision.meeples VIDEO --at SECONDS --xy X,Y` on one figure.
+  measured with `python -m vision.meeples VIDEO --at SECONDS --xy X,Y` on one figure. It is now
+  measured on the footage itself (`--meeple-fixes`, "Each player's figure colour is measured
+  on the footage"): K learns 147,127,189 at 222 s, from yellow's monk and a figure on a road,
+  and gets 63 of 71 whole moves without the option (65 with it: the two figures yellow put
+  down before 222 s stand on a seam and at a tile's edge, where nothing is sampled, and are
+  booked to the wrong turn). Recoloured copies of K check the other colours up to 1290 s
+  (42 moves; 40 right on K as it is): red figures are learned (89,170,151 for 90,170,150 put
+  in) and get 37; green ones pass the built-in green and get 37 (both lose the same 3 moves to
+  a tile taken for a try on one look); black ones pass the built-in black and get 34, the
+  shading of the blue figures read as black and the flat black figure's pose misread. The
+  copies are made by recolouring K's amber pixels, not filmed.
 - **Shadows on a white table were taken for arms** (no option). Hands over the white table throw
   grey shadows down to lightness 100–140 from 193, more than the table test allowed, and a shadow
   reaching the edge of the play area counts as an arm: 5–18 % of K's bare table was called "not
